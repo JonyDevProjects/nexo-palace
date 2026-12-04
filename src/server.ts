@@ -574,6 +574,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
   if (options.connectTransport !== false) {
     const transport = new StdioServerTransport();
     await server.connect(transport);
+    attachStdioLifecycleHandlers(server, () => ctx.db);
     const startupProject = isUnsafeWorkspaceRoot(ctx.config.root)
       ? "(pendiente de roots)"
       : ctx.config.projectName;
@@ -583,6 +584,59 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
     );
   }
   return server;
+}
+
+/**
+ * Registra manejadores de ciclo de vida para el servidor MCP sobre stdio.
+ * Evita procesos zombie cuando el padre muere, cierra stdin/stdout o envía señales.
+ */
+function attachStdioLifecycleHandlers(
+  server: McpServer,
+  getDb: () => ReturnType<typeof openDb> | null,
+): void {
+  let shuttingDown = false;
+
+  const shutdown = async (reason: string, exitCode = 0): Promise<void> => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    process.stderr.write(`[nexo-palace] cerrando servidor MCP (${reason})...\n`);
+    try {
+      await server.close();
+    } catch {
+      // Ignorar errores al cerrar transporte ya roto
+    }
+    try {
+      getDb()?.close();
+    } catch {
+      // Ignorar errores al cerrar SQLite
+    }
+    process.exit(exitCode);
+  };
+
+  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.once(sig, () => {
+      void shutdown(`señal ${sig}`, 0);
+    });
+  }
+
+  process.stdin.once("end", () => void shutdown("stdin EOF", 0));
+  process.stdin.once("close", () => void shutdown("stdin cerrado", 0));
+  process.stdin.once("error", (err) =>
+    void shutdown(`error en stdin: ${err.message}`, 1),
+  );
+  process.stdout.once("error", (err) =>
+    void shutdown(`error en stdout: ${err.message}`, 1),
+  );
+
+  process.once("uncaughtException", (err) => {
+    process.stderr.write(`[nexo-palace] uncaughtException: ${err.stack ?? err.message}\n`);
+    void shutdown("uncaughtException", 1);
+  });
+  process.once("unhandledRejection", (reason) => {
+    const msg = reason instanceof Error ? (reason.stack ?? reason.message) : String(reason);
+    process.stderr.write(`[nexo-palace] unhandledRejection: ${msg}\n`);
+    void shutdown("unhandledRejection", 1);
+  });
 }
 
 /** Punto de entrada cuando el archivo se ejecuta directamente. */
