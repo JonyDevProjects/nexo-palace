@@ -16,6 +16,7 @@
  *
  *   node --experimental-strip-types src/test-mcp.ts
  */
+import { spawn } from "node:child_process";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { ListRootsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -437,6 +438,35 @@ async function main(): Promise<void> {
       rootCwdStatusPayload.projectName,
     );
     await rootCwdClient.close();
+
+    // --- Cierre limpio ante stdin EOF (evita procesos zombie) ----------------
+    const eofExitCode = await new Promise<number | null>((resolvePromise) => {
+      const child = spawn(
+        process.execPath,
+        ["--experimental-strip-types", CLI, "serve"],
+        { cwd: fixtureRoot, env: envWithoutRoot, stdio: ["pipe", "pipe", "pipe"] },
+      );
+      const timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        resolvePromise(null);
+      }, 5000);
+      let ready = false;
+      child.stderr.on("data", (chunk: Buffer) => {
+        if (!ready && chunk.toString().includes("servidor MCP listo")) {
+          ready = true;
+          child.stdin.end();
+        }
+      });
+      child.once("exit", (code) => {
+        clearTimeout(timer);
+        resolvePromise(code);
+      });
+    });
+    check(
+      "cli.ts serve finaliza limpiamente (exit 0) cuando stdin recibe EOF",
+      eofExitCode === 0,
+      `exitCode=${String(eofExitCode)}`,
+    );
   } finally {
     rmSync(fixtureRoot, { recursive: true, force: true });
   }

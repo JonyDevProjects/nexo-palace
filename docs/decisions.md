@@ -69,3 +69,8 @@
 * **Decisión:** Se implementó BashExtractor utilizando tree-sitter y tree-sitter-bash, extrayendo funciones, variables exportadas y globales, directivas de sourcing (source, .) y requisitos (@implements). Se agregaron .sh, .bash, .zsh a codeExtensions y scripts, bin a codeDirs en DEFAULT_CONFIG, registrándolo en createDefaultRegistry().
 * **Archivos relacionados:** src/extractors/bash-extractor.ts, src/extractors/registry.ts, src/extractors/index.ts, src/config.ts, tests/unit/bash-extractor.test.ts, tests/unit/polyglot-extractors.test.ts, docs/specs/P6-bash-extractor.md
 * **Episodio:** `decision:2026-11-24T08-13-09-237Z`
+### 2026-12-04 — bugfix, mcp, stdio, lifecycle, issue-3
+* **Contexto:** Issue #3: el servidor MCP sobre stdio quedaba en estado zombie tras perder file descriptors de stdin/stdout o recibir señales sin manejadores de ciclo de vida.
+* **Decisión:** Se añadió attachStdioLifecycleHandlers en src/server.ts para manejar SIGINT, SIGTERM, SIGHUP, stdin end/close/error, stdout error, uncaughtException y unhandledRejection cerrando server.close() y SQLite de forma idempotente antes de hacer process.exit. Se añadió prueba de integración en src/test-mcp.ts para verificar exit 0 ante stdin EOF.
+* **Archivos relacionados:** src/server.ts, src/test-mcp.ts
+* **Episodio:** `decision:2026-12-04T11-54-00-539Z`
