@@ -74,3 +74,8 @@
 * **Decisión:** Se añadió attachStdioLifecycleHandlers en src/server.ts para manejar SIGINT, SIGTERM, SIGHUP, stdin end/close/error, stdout error, uncaughtException y unhandledRejection cerrando server.close() y SQLite de forma idempotente antes de hacer process.exit. Se añadió prueba de integración en src/test-mcp.ts para verificar exit 0 ante stdin EOF.
 * **Archivos relacionados:** src/server.ts, src/test-mcp.ts
 * **Episodio:** `decision:2026-12-04T11-54-00-539Z`
+### 2026-12-06 — bugfix, cli, dx, hooks, issue-5
+* **Contexto:** Issue #5: al instalar @ijonydev/nexo-palace con npm install -D, resolvePalaceCommand devolvía 'nxpl', lo que fallaba fuera de npm run (reglas de agentes, hooks y Git hooks).
+* **Decisión:** Se añadió resolveExternalPalaceCommand en src/agent-integration.ts (devuelve 'npx --no-install nxpl' cuando el paquete es dependencia local) y formatGitHookCommand para usar ./node_modules/.bin/nxpl con fallback a npx --no-install nxpl en Git hooks, manteniendo 'nxpl' en package.json scripts.
+* **Archivos relacionados:** src/agent-integration.ts, src/installer.ts, README.md, README.en.md, tests/unit/agent-integration.test.ts
+* **Episodio:** `decision:2026-12-06T11-45-34-190Z`

@@ -17,6 +17,7 @@ import {
   ensurePackageScripts,
   initAgentIntegration,
   installGitHooks,
+  resolveExternalPalaceCommand,
   resolvePalaceCommand,
   upsertManagedBlock,
 } from "../../src/agent-integration.ts";
@@ -245,5 +246,38 @@ describe("agent-integration", () => {
     });
     expect(hookOut.status).toBe(0);
     expect(hookOut.stdout).toContain("node bin/nexo-palace.js");
+  });
+
+  it("usa npx --no-install nxpl en reglas/hooks y fallback local en git hooks cuando está en devDependencies", () => {
+    const dir = makeTempDir();
+    mkdirSync(join(dir, ".git", "hooks"), { recursive: true });
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({ name: "consumer-dev", devDependencies: { "@ijonydev/nexo-palace": "^0.3.0" } }, null, 2),
+      "utf8",
+    );
+
+    expect(resolvePalaceCommand(dir)).toBe("nxpl");
+    expect(resolveExternalPalaceCommand(dir)).toBe("npx --no-install nxpl");
+
+    const report = initAgentIntegration(dir, { harnesses: ["antigravity", "cursor"] });
+    expect(report.palaceCommand).toBe("npx --no-install nxpl");
+
+    const ruleMd = readFileSync(join(dir, ".agents", "rules", "nexo-palace.md"), "utf8");
+    expect(ruleMd).toContain("npx --no-install nxpl map");
+
+    const hookScript = readFileSync(
+      join(dir, ".agents", "plugins", "nexo-palace", "hooks", "session-start.cjs"),
+      "utf8",
+    );
+    expect(hookScript).toContain("npx --no-install nxpl");
+
+    const postCommit = readFileSync(join(dir, ".git", "hooks", "post-commit"), "utf8");
+    expect(postCommit).toContain("./node_modules/.bin/nxpl map --best-effort");
+    expect(postCommit).toContain("npx --no-install nxpl map --best-effort");
+
+    const prePush = readFileSync(join(dir, ".git", "hooks", "pre-push"), "utf8");
+    expect(prePush).toContain("./node_modules/.bin/nxpl drift --dry-run");
+    expect(prePush).toContain("npx --no-install nxpl drift --dry-run");
   });
 });
