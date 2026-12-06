@@ -28,7 +28,7 @@ import {
   type EmbeddingProvider,
 } from "./embedder.ts";
 import { detectDrift } from "./drift.ts";
-import { recordDecision } from "./episodes.ts";
+import { deleteMemories, pruneMemories, recordDecision } from "./episodes.ts";
 import { runMap } from "./map.ts";
 import { search } from "./query.ts";
 import { findPath, traceEntity } from "./trace.ts";
@@ -98,6 +98,9 @@ function usage(): void {
       "  drift [--base <ref>] [--dry-run] [--strict]                         Detecta deriva entre código y requisitos",
       "  decide --context <texto> --decision <texto> [--tags a,b] [--files x,y]",
       "                                                                       Registra una decisión en la memoria",
+      "  delete [--id <id>] [--tag <tag>] [--tags a,b] [--path <prefijo>] [--files x,y] [--dry-run]",
+      "                                                                       Elimina memorias o decisiones selectivamente",
+      "  prune [--older-than <duración>] [--missing-files] [--dry-run]        Poda memorias antiguas o con archivos inexistentes",
       "  stats                                                               Estado del índice",
       "  serve                                                               Servidor MCP por stdio",
       "  init-agent | init-rules [--harness <lista|all>] [--no-scripts] [--no-hooks] [--mcp] [--dry-run]",
@@ -390,6 +393,43 @@ async function main(): Promise<number> {
       const provider = queryProvider(db);
       const episode = await recordDecision({ context, decision, tags, relatedFiles }, db, provider);
       process.stdout.write(`${JSON.stringify(episode, null, 2)}\n`);
+      return 0;
+    }
+
+    case "delete": {
+      const splitCsv = (val: string | boolean | undefined): string[] | undefined =>
+        typeof val === "string"
+          ? val
+              .split(",")
+              .map((v) => v.trim())
+              .filter(Boolean)
+          : undefined;
+      const result = deleteMemories(
+        {
+          id: typeof flags.id === "string" ? flags.id : undefined,
+          ids: splitCsv(flags.ids),
+          tag: typeof flags.tag === "string" ? flags.tag : undefined,
+          tags: splitCsv(flags.tags),
+          pathPrefix: typeof flags.path === "string" ? flags.path : undefined,
+          files: splitCsv(flags.files),
+          dryRun: flags["dry-run"] === true,
+        },
+        db,
+      );
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      return 0;
+    }
+
+    case "prune": {
+      const result = pruneMemories(
+        {
+          olderThan: typeof flags["older-than"] === "string" ? flags["older-than"] : undefined,
+          missingFiles: flags["missing-files"] === true,
+          dryRun: flags["dry-run"] === true,
+        },
+        db,
+      );
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
       return 0;
     }
 

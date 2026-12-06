@@ -79,3 +79,8 @@
 * **Decisión:** Se añadió resolveExternalPalaceCommand en src/agent-integration.ts (devuelve 'npx --no-install nxpl' cuando el paquete es dependencia local) y formatGitHookCommand para usar ./node_modules/.bin/nxpl con fallback a npx --no-install nxpl en Git hooks, manteniendo 'nxpl' en package.json scripts.
 * **Archivos relacionados:** src/agent-integration.ts, src/installer.ts, README.md, README.en.md, tests/unit/agent-integration.test.ts
 * **Episodio:** `decision:2026-12-06T11-45-34-190Z`
+### 2026-12-06 — feat, mcp, cli, episodes, issue-4
+* **Contexto:** Issue #4: necesidad de eliminar memorias/decisiones obsoletas por ID, etiqueta o ruta, y podar entradas antiguas o con archivos borrados sin destruir .nexo-palace/.
+* **Decisión:** Se implementaron deleteMemories y pruneMemories en src/episodes.ts (reutilizando deleteNode de src/db.ts y sincronizando la eliminación de bloques en decisionsFile), expuestos como memory_delete y memory_prune en src/server.ts y como subcomandos delete y prune en src/cli.ts.
+* **Archivos relacionados:** src/episodes.ts, src/server.ts, src/cli.ts, src/test-mcp.ts, tests/unit/episodes.test.ts
+* **Episodio:** `decision:2026-12-06T11-49-55-212Z`
