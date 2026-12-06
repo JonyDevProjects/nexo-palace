@@ -296,6 +296,28 @@ export function resolvePalaceCommand(projectRoot: string): string {
   return "npx --yes @ijonydev/nexo-palace";
 }
 
+/**
+ * Determina el comando apropiado para invocar Nexo-Palace desde shells externas
+ * (reglas de agentes, hooks y Git hooks), donde `./node_modules/.bin` no está en `$PATH`.
+ */
+export function resolveExternalPalaceCommand(projectRoot: string): string {
+  const cmd = resolvePalaceCommand(projectRoot);
+  return cmd === "nxpl" ? "npx --no-install nxpl" : cmd;
+}
+
+function formatGitHookCommand(cmd: string, args: string, suffix = ""): string {
+  if (cmd !== "npx --no-install nxpl") {
+    return `${cmd} ${args}${suffix}`;
+  }
+  return [
+    "if [ -x ./node_modules/.bin/nxpl ]; then",
+    `  ./node_modules/.bin/nxpl ${args}${suffix}`,
+    "else",
+    `  npx --no-install nxpl ${args}${suffix}`,
+    "fi",
+  ].join("\n");
+}
+
 /** Añade los scripts `palace:map`, `palace:drift` y `palace:stats` a `package.json`. */
 export function ensurePackageScripts(
   projectRoot: string,
@@ -369,19 +391,19 @@ export function installGitHooks(
     ];
   }
 
-  const cmd = resolvePalaceCommand(projectRoot);
+  const cmd = resolveExternalPalaceCommand(projectRoot);
 
   // `post-commit` usa `--best-effort`: actualiza el grafo preservando el proveedor
   // existente y sin bloquear el commit si el proveedor remoto/local está apagado.
   const postCommitBlock = [
     "# Sincroniza la memoria de Nexo-Palace tras el commit sin destruir vectores",
-    `${cmd} map --best-effort >/dev/null 2>&1 || true`,
+    formatGitHookCommand(cmd, "map --best-effort", " >/dev/null 2>&1 || true"),
   ].join("\n");
 
-  const driftCmd = options.strict ? `${cmd} drift --strict` : `${cmd} drift --dry-run`;
+  const driftArgs = options.strict ? "drift --strict" : "drift --dry-run";
   const prePushBlock = [
     "# Comprueba si hay requisitos afectados por deriva antes de push",
-    driftCmd,
+    formatGitHookCommand(cmd, driftArgs),
   ].join("\n");
 
   const entries: Array<{ name: string; block: string }> = [
@@ -434,7 +456,7 @@ export function initAgentIntegration(
 ): InitAgentReport {
   const dryRun = options.dryRun ?? false;
   const projectName = inferProjectName(projectRoot);
-  const palaceCommand = resolvePalaceCommand(projectRoot);
+  const palaceCommand = resolveExternalPalaceCommand(projectRoot);
   const mcpServerConfig = resolveMcpServerConfig(projectRoot);
   const packageVersion = readPackageVersion();
   const harnesses =
