@@ -242,13 +242,15 @@ async function main(): Promise<void> {
     const tools = await client.listTools();
     const names = tools.tools.map((t) => t.name).sort();
     check(
-      "la superficie por defecto incluye las siete herramientas",
+      "la superficie por defecto incluye las nueve herramientas",
       [
         "memory_query",
         "memory_status",
         "memory_trace",
         "memory_path",
         "memory_record_decision",
+        "memory_delete",
+        "memory_prune",
         "memory_map",
         "memory_drift",
       ].every((n) => names.includes(n)),
@@ -314,6 +316,49 @@ async function main(): Promise<void> {
       "memory_record_decision escribe en el fichero de decisiones del proyecto",
       decisionPayload.tasteFile === ".commandcode/taste/decisions.md",
       decisionPayload.tasteFile,
+    );
+
+    // --- memory_delete & memory_prune ----------------------------------------
+    const delDry = await client.callTool({
+      name: "memory_delete",
+      arguments: { tag: "verificacion", dryRun: true },
+    });
+    const delDryPayload = JSON.parse(
+      (delDry.content as Array<{ type: string; text?: string }>)[0]?.text ?? "{}",
+    ) as { dryRun: boolean; matchedCount: number; deletedCount: number; deletedIds: string[] };
+    check(
+      "memory_delete dryRun previsualiza sin borrar",
+      delDryPayload.dryRun === true &&
+        delDryPayload.matchedCount === 1 &&
+        delDryPayload.deletedCount === 0 &&
+        delDryPayload.deletedIds.includes(decisionPayload.id),
+      JSON.stringify(delDryPayload),
+    );
+
+    const delReal = await client.callTool({
+      name: "memory_delete",
+      arguments: { id: decisionPayload.id },
+    });
+    const delRealPayload = JSON.parse(
+      (delReal.content as Array<{ type: string; text?: string }>)[0]?.text ?? "{}",
+    ) as { deletedCount: number; deletedIds: string[] };
+    check(
+      "memory_delete elimina el episodio solicitado",
+      delRealPayload.deletedCount === 1 && delRealPayload.deletedIds.includes(decisionPayload.id),
+      JSON.stringify(delRealPayload),
+    );
+
+    const pruneDry = await client.callTool({
+      name: "memory_prune",
+      arguments: { olderThan: "30d", missingFiles: true, dryRun: true },
+    });
+    const pruneDryPayload = JSON.parse(
+      (pruneDry.content as Array<{ type: string; text?: string }>)[0]?.text ?? "{}",
+    ) as { dryRun: boolean; matchedCount: number };
+    check(
+      "memory_prune responde con estructura válida",
+      pruneDryPayload.dryRun === true && typeof pruneDryPayload.matchedCount === "number",
+      JSON.stringify(pruneDryPayload),
     );
 
     // --- memory_map ----------------------------------------------------------

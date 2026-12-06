@@ -31,7 +31,7 @@ import {
   providerFromId,
   type EmbeddingProvider,
 } from "./embedder.ts";
-import { recordDecision } from "./episodes.ts";
+import { deleteMemories, pruneMemories, recordDecision } from "./episodes.ts";
 import { runMap } from "./map.ts";
 import { search } from "./query.ts";
 import { findPath, traceEntity } from "./trace.ts";
@@ -44,6 +44,8 @@ const PHASE23_TOOLS = [
   "memory_trace",
   "memory_path",
   "memory_record_decision",
+  "memory_delete",
+  "memory_prune",
   "memory_map",
   "memory_drift",
 ] as const;
@@ -432,6 +434,65 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
           );
           return {
             content: [{ type: "text" as const, text: JSON.stringify(episode, null, 2) }],
+          };
+        }),
+    );
+  }
+
+  // --- memory_delete -------------------------------------------------------
+  if (isEnabled("memory_delete")) {
+    server.registerTool(
+      "memory_delete",
+      {
+        title: "Eliminar memorias o decisiones específicas",
+        description:
+          "Elimina selectivamente decisiones o nodos indexados (y sus chunks/vectores/aristas) por ID, etiquetas o prefijo/lista de rutas. " +
+          "Limpia también el bloque correspondiente en el fichero de decisiones cuando aplica.",
+        inputSchema: {
+          id: z.string().optional().describe("ID exacto de la decisión o nodo a eliminar"),
+          ids: z.array(z.string()).optional().describe("Lista de IDs exactos a eliminar"),
+          tag: z.string().optional().describe("Etiqueta a filtrar"),
+          tags: z.array(z.string()).optional().describe("Etiquetas a filtrar (coincide con cualquiera)"),
+          pathPrefix: z.string().optional().describe("Prefijo de ruta o archivo relacionado"),
+          files: z.array(z.string()).optional().describe("Rutas exactas de archivos relacionados"),
+          dryRun: z.boolean().optional().describe("true para previsualizar sin borrar"),
+        },
+      },
+      async (args) =>
+        withReadyContext(async ({ db }) => {
+          const result = deleteMemories(args, db);
+          return {
+            content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
+          };
+        }),
+    );
+  }
+
+  // --- memory_prune --------------------------------------------------------
+  if (isEnabled("memory_prune")) {
+    server.registerTool(
+      "memory_prune",
+      {
+        title: "Podar memorias obsoletas del índice",
+        description:
+          "Elimina de forma segura decisiones antiguas (--older-than, p. ej. '14d') o entradas que referencian archivos inexistentes en disco (--missing-files) sin borrar .nexo-palace/.",
+        inputSchema: {
+          olderThan: z
+            .string()
+            .optional()
+            .describe("Antigüedad mínima de decisiones a podar (ej. '7d', '24h', '2w')"),
+          missingFiles: z
+            .boolean()
+            .optional()
+            .describe("true para podar entradas cuyos archivos ya no existen en disco"),
+          dryRun: z.boolean().optional().describe("true para previsualizar sin borrar"),
+        },
+      },
+      async (args) =>
+        withReadyContext(async ({ db }) => {
+          const result = pruneMemories(args, db);
+          return {
+            content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
           };
         }),
     );
