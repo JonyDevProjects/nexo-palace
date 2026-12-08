@@ -59,8 +59,14 @@ export async function recordDecision(
   db: Db = openDb(),
   provider?: EmbeddingProvider,
 ): Promise<RecordedDecision> {
-  const createdAt = new Date().toISOString();
-  const id = `decision:${createdAt.replace(/[:.]/g, "-")}`;
+  let ts = Date.now();
+  let createdAt = new Date(ts).toISOString();
+  let id = `decision:${createdAt.replace(/[:.]/g, "-")}`;
+  while (db.prepare("SELECT 1 FROM episodes WHERE id = ?").get(id)) {
+    ts += 1;
+    createdAt = new Date(ts).toISOString();
+    id = `decision:${createdAt.replace(/[:.]/g, "-")}`;
+  }
   const tags = input.tags ?? [];
   const relatedFiles = input.relatedFiles ?? [];
 

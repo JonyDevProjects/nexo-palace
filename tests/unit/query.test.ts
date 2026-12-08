@@ -372,5 +372,63 @@ describe("Motor de Búsqueda y RRF (query.ts)", () => {
       expect(results[0].chunkId).toBe("c-code1");
       expect(results[0].path).toBe("src/core/engine.ts");
     });
+
+    it("soporta scope: 'decision', sort: 'recent' e includeContent: false", async () => {
+      upsertNode(db, {
+        id: "decision:2026-11-01T10-00-00-000Z",
+        type: "decision",
+        path: "docs/decisions.md",
+        name: "Decisión antigua de arquitectura",
+        title: "Decisión antigua de arquitectura",
+        status: "accepted",
+        updatedAt: "2026-11-01T10:00:00.000Z",
+      });
+      replaceChunks(db, "decision:2026-11-01T10-00-00-000Z", [
+        {
+          id: "chunk:dec-old",
+          nodeId: "decision:2026-11-01T10-00-00-000Z",
+          seq: 0,
+          content: "Decisión sobre caché y arquitectura antigua",
+        },
+      ]);
+
+      upsertNode(db, {
+        id: "decision:2026-12-01T10-00-00-000Z",
+        type: "decision",
+        path: "docs/decisions.md",
+        name: "Decisión reciente de arquitectura",
+        title: "Decisión reciente de arquitectura",
+        status: "accepted",
+        updatedAt: "2026-12-01T10:00:00.000Z",
+      });
+      replaceChunks(db, "decision:2026-12-01T10-00-00-000Z", [
+        {
+          id: "chunk:dec-new",
+          nodeId: "decision:2026-12-01T10-00-00-000Z",
+          seq: 0,
+          content: "Decisión sobre caché y arquitectura reciente",
+        },
+      ]);
+
+      const recent = await search(
+        "arquitectura",
+        mockProvider,
+        { scope: "decision", sort: "recent", includeContent: false, mode: "lexical" },
+        db,
+      );
+      expect(recent).toHaveLength(2);
+      expect(recent[0].nodeId).toBe("decision:2026-12-01T10-00-00-000Z");
+      expect(recent[1].nodeId).toBe("decision:2026-11-01T10-00-00-000Z");
+      expect(recent[0].content).toBe("");
+
+      const wildcardRecent = await search(
+        "*",
+        mockProvider,
+        { scope: "decision", sort: "recent", includeContent: false, limit: 1 },
+        db,
+      );
+      expect(wildcardRecent).toHaveLength(1);
+      expect(wildcardRecent[0].nodeId).toBe("decision:2026-12-01T10-00-00-000Z");
+    });
   });
 });

@@ -84,3 +84,8 @@
 * **Decisión:** Se implementaron deleteMemories y pruneMemories en src/episodes.ts (reutilizando deleteNode de src/db.ts y sincronizando la eliminación de bloques en decisionsFile), expuestos como memory_delete y memory_prune en src/server.ts y como subcomandos delete y prune en src/cli.ts.
 * **Archivos relacionados:** src/episodes.ts, src/server.ts, src/cli.ts, src/test-mcp.ts, tests/unit/episodes.test.ts
 * **Episodio:** `decision:2026-12-06T11-49-55-212Z`
+### 2026-12-06 — 4.8, tokens, ci, dedup, mcp
+* **Contexto:** Implementación de Sección 4.8 (eficiencia de tokens y calidad de respuestas) y P1 (CI/CD mínimo) para el próximo bump 0.4.0.
+* **Decisión:** Se extrajo el ID original de Episodio en parseAsDecisions (src/ingest-docs.ts) con limpieza de nodos decision duplicados y timestamp determinista; se enriqueció indexStats/memory_status con versión de package.json, estado Git, requisitos por estado y últimas 3 decisiones; se ajustó memory_trace a depth=1 por defecto acotando path-mention en documents; se expuso scope='decision', sort='recent'|'relevance' e includeContent=false en memory_query y CLI; se añadió guarda monotónica en recordDecision para evitar colisiones en el mismo milisegundo; se actualizaron las directivas de src/agent-integration.ts y session-start.cjs con matriz por intención y chuleta CLI; y se creó .github/workflows/ci.yml.
+* **Archivos relacionados:** src/ingest-docs.ts, src/db.ts, src/server.ts, src/trace.ts, src/query.ts, src/episodes.ts, src/cli.ts, src/agent-integration.ts, .github/workflows/ci.yml
+* **Episodio:** `decision:2026-12-06T12-08-17-922Z`

@@ -24,7 +24,7 @@ import {
   type PalaceConfig,
   resetConfig,
 } from "./config.ts";
-import { type Db, indexProvider, indexStats, openDb } from "./db.ts";
+import { type Db, indexProvider, indexStats, openDb, projectRuntimeStatus } from "./db.ts";
 import { detectDrift } from "./drift.ts";
 import {
   OfflineEmbeddingProvider,
@@ -253,10 +253,11 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
     {
       capabilities: { tools: {} },
       instructions:
-        `Memoria activa ${projectLabel}. PROTOCOLO DE USO:\n` +
-        "1. ANTES de explorar a ciegas con find/grep o abrir varios archivos, usa `memory_query` para localizar requisitos (`EPC`, `US`, `RF`), arquitectura y convenciones (`taste`), y `memory_trace` sobre archivos clave.\n" +
-        "2. Al tomar decisiones técnicas, de diseño o resolver bugs complejos, usa `memory_record_decision`.\n" +
-        "3. Tras modificar código o documentación, usa `memory_map` para sincronizar el índice y `memory_drift` para revisar impacto en requisitos.",
+        `Memoria activa ${projectLabel}. MATRIZ DE DECISIÓN POR INTENCIÓN:\n` +
+        "1. Estado / salud operativa: usa `memory_status` + `memory_drift` (+ `git log`/`npm test`/`typecheck` si hace falta estado en vivo). NO uses `memory_trace` para preguntas de estado general.\n" +
+        "2. Búsqueda documental o de decisiones: usa `memory_query({ query, scope: 'doc' | 'decision', limit: 3, includeContent?: false })` antes de leer archivos a ciegas o usar `find`/`grep`.\n" +
+        "3. Exploración de código: usa `memory_trace({ entity, depth: 1 })` solo sobre archivos de código/tests/docs Markdown o símbolos concretos (no JSON como `package.json`).\n" +
+        "4. Registro y cierre: usa `memory_record_decision` al resolver bugs/arquitectura, `memory_map` tras editar archivos y `memory_drift` antes de cerrar.",
     },
   );
 
@@ -305,13 +306,21 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
             .string()
             .optional()
             .describe(
-              "Alcance: 'all' (por defecto), 'doc', 'code', 'test', 'taste', 'requirement' o una combinación separada por comas.",
+              "Alcance: 'all' (por defecto), 'doc', 'code', 'test', 'taste', 'requirement', 'decision' o una combinación separada por comas.",
             ),
           limit: z.number().int().min(1).max(30).optional().describe("Máximo de resultados (por defecto 8)."),
           pathPrefix: z.string().optional().describe("Acota a rutas que empiezan por este prefijo (p. ej. 'docs/')."),
+          sort: z
+            .enum(["relevance", "recent"])
+            .optional()
+            .describe("Criterio de ordenación: 'relevance' (por defecto, fusión RRF) o 'recent' (más recientes primero)."),
+          includeContent: z
+            .boolean()
+            .optional()
+            .describe("Si es false, omite el texto de los fragmentos para devolver referencias compactas (~80% menos tokens). Por defecto true."),
         },
       },
-      async ({ query, scope, limit, pathPrefix }) =>
+      async ({ query, scope, limit, pathPrefix, sort, includeContent }) =>
         withReadyContext(async ({ db, provider }) => {
           const results = await search(
             query,
@@ -320,6 +329,8 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
               scope: scope ?? "all",
               limit: limit ?? 8,
               pathPrefix,
+              sort: sort ?? "relevance",
+              includeContent: includeContent ?? true,
             },
             db,
           );
@@ -336,10 +347,11 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
               title: r.title,
               headerPath: r.headerPath,
               status: r.status,
+              updatedAt: r.updatedAt,
               score: r.score,
               literalMatch: r.literal,
               requirementIds: r.requirementIds,
-              content: r.content,
+              ...(includeContent !== false ? { content: r.content } : {}),
             })),
           };
 
@@ -357,17 +369,19 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
       {
         title: "Trazar el origen de un archivo o símbolo",
         description:
-          "Dado un archivo o símbolo (p. ej. 'components/menu/MenuPublicView.tsx'), devuelve " +
-          "el subgrafo de trazabilidad: qué requisitos lo originaron, qué tests lo validan, " +
-          "qué convenciones de taste le aplican y de qué documentos salió.",
+          "Dado un archivo de código, test, documento Markdown, símbolo o requisito (p. ej. 'src/server.ts' o 'MenuEditor'), " +
+          "devuelve el subgrafo de trazabilidad: requisitos, tests, convenciones de taste, documentos y dependencias directas. " +
+          "No indexa ni traza manifiestos JSON como 'package.json'.",
         inputSchema: {
-          entity: z.string().describe("Ruta relativa, nombre de archivo o símbolo (función, clase, componente)."),
-          depth: z.number().int().min(1).max(3).optional().describe("Profundidad del recorrido (por defecto 2)."),
+          entity: z
+            .string()
+            .describe("Ruta relativa, nombre de archivo indexable (código, test, doc Markdown) o símbolo (función, clase). No aplica a JSON como 'package.json'."),
+          depth: z.number().int().min(1).max(3).optional().describe("Profundidad del recorrido (por defecto 1)."),
         },
       },
       async ({ entity, depth }) =>
         withReadyContext(({ db }) => {
-          const trace = traceEntity(entity, depth ?? 2, db);
+          const trace = traceEntity(entity, depth ?? 1, db);
           return {
             content: [{ type: "text" as const, text: JSON.stringify(trace, null, 2) }],
           };
@@ -582,7 +596,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
       {
         title: "Estado del índice de memoria",
         description:
-          "Informa del proyecto activo, raíz resuelta, documentos, fragmentos, vectores y proveedor de embeddings.",
+          "Informa del proyecto activo, versión de package.json, estado Git (rama, dirty, HEAD), requisitos por estado, últimas 3 decisiones, documentos, fragmentos, vectores y proveedor de embeddings.",
         inputSchema: {},
       },
       async () => {
@@ -594,11 +608,15 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
             projectRoot: ctx.config.root,
             configFile: null,
             dbPath: ctx.config.dbPath,
+            version: null,
+            git: null,
             nodes: 0,
             edges: 0,
             chunks: 0,
             vectors: 0,
             byType: [],
+            requirementsByStatus: {},
+            recentDecisions: [],
             provider: null,
             dim: null,
             indexedAt: null,
@@ -611,6 +629,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
 
         const { db } = await ensureReady();
         const stats = indexStats(db);
+        const runtime = projectRuntimeStatus(ctx.config.root);
         const configFile = findConfigFile(ctx.config.root);
         const warning =
           stats.nodes === 0
@@ -622,6 +641,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
           projectRoot: ctx.config.root,
           configFile,
           dbPath: ctx.config.dbPath,
+          ...runtime,
           ...stats,
           ...(warning ? { warning } : {}),
         };

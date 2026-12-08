@@ -105,13 +105,15 @@ describe("agent-integration", () => {
     expect(mcpCfg.mcpServers["nexo-palace"].args).toEqual(["-y", "@ijonydev/nexo-palace", "serve"]);
     expect(mcpCfg.mcpServers["nexo-palace"].env).toBeUndefined();
 
-    // Regla de Cursor tiene alwaysApply: true
+    // Regla de Cursor tiene alwaysApply: true y matriz de decisión por intención
     const cursorMdc = readFileSync(join(dir, ".cursor", "rules", "nexo-palace.mdc"), "utf8");
     expect(cursorMdc).toContain("alwaysApply: true");
     expect(cursorMdc).toContain("memory_query");
     expect(cursorMdc).toContain("memory_map");
+    expect(cursorMdc).toContain("memory_status");
+    expect(cursorMdc).toContain("depth: 1");
 
-    // Hook SessionStart de Antigravity produce salida válida por stdout
+    // Hook SessionStart de Antigravity produce salida válida por stdout (con DB y sin DB)
     const pluginDir = join(dir, ".agents", "plugins", "nexo-palace");
     const hookScript = join(pluginDir, "hooks", "session-start.cjs");
     expect(existsSync(hookScript)).toBe(true);
@@ -125,6 +127,22 @@ describe("agent-integration", () => {
       injectSteps: Array<{ systemMessage: { systemMessage: string } }>;
     };
     expect(hookOut.injectSteps[0].systemMessage.systemMessage).toContain("memory_map");
+
+    mkdirSync(join(dir, ".nexo-palace"), { recursive: true });
+    writeFileSync(join(dir, ".nexo-palace", "memory.sqlite3"), "", "utf8");
+    const resWithDb = spawnSync(process.execPath, [hookScript], {
+      cwd: pluginDir,
+      input: JSON.stringify({ workspacePaths: [dir], cwd: dir }),
+      encoding: "utf8",
+    });
+    expect(resWithDb.status).toBe(0);
+    const hookOutWithDb = JSON.parse(resWithDb.stdout) as {
+      injectSteps: Array<{ systemMessage: { systemMessage: string } }>;
+    };
+    expect(hookOutWithDb.injectSteps[0].systemMessage.systemMessage).toContain("stats");
+    expect(hookOutWithDb.injectSteps[0].systemMessage.systemMessage).toContain("drift --dry-run");
+    expect(hookOutWithDb.injectSteps[0].systemMessage.systemMessage).toContain("trace");
+    expect(hookOutWithDb.injectSteps[0].systemMessage.systemMessage).toContain("--depth 1");
 
     // Idempotencia: segunda ejecución no produce cambios
     const second = initAgentIntegration(dir, {

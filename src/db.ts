@@ -5,7 +5,8 @@
  * y `sqlite-vec`), el esquema y las operaciones de escritura usadas por el
  * indexador. Todo el resto del motor habla con la base a través de este módulo.
  */
-import { chmodSync, mkdirSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
@@ -481,6 +482,69 @@ export function indexProvider(db: Db): { id: string | null; dim: number | null }
   return { id, dim: dimRaw ? Number(dimRaw) : null };
 }
 
+/** Resumen del estado Git activo del repositorio. */
+export interface GitStatusSummary {
+  branch: string | null;
+  dirty: boolean;
+  head: string | null;
+}
+
+/** Información operativa viva del proyecto (versión en `package.json` y Git). */
+export interface ProjectRuntimeStatus {
+  version: string | null;
+  git: GitStatusSummary | null;
+}
+
+/** Decisiones recientes registradas en el índice. */
+export interface RecentDecisionSummary {
+  id: string;
+  title: string;
+  date: string | null;
+}
+
+/** Lee la versión de `package.json` y el estado Git del proyecto sin lanzar excepciones. */
+export function projectRuntimeStatus(root: string): ProjectRuntimeStatus {
+  let version: string | null = null;
+  const pkgPath = join(root, "package.json");
+  if (existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { version?: unknown };
+      if (typeof pkg.version === "string" && pkg.version.trim()) {
+        version = pkg.version.trim();
+      }
+    } catch {
+      version = null;
+    }
+  }
+
+  const runGit = (args: string[]): string | null => {
+    try {
+      return execFileSync("git", args, {
+        cwd: root,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      }).trim();
+    } catch {
+      return null;
+    }
+  };
+
+  let git: GitStatusSummary | null = null;
+  if (runGit(["rev-parse", "--is-inside-work-tree"]) === "true") {
+    const branch = runGit(["rev-parse", "--abbrev-ref", "HEAD"]);
+    const head =
+      runGit(["log", "-1", "--format=%h %s"]) ?? runGit(["rev-parse", "--short", "HEAD"]);
+    const porcelain = runGit(["status", "--porcelain"]);
+    git = {
+      branch,
+      dirty: porcelain !== null ? porcelain.length > 0 : false,
+      head,
+    };
+  }
+
+  return { version, git };
+}
+
 /** Resumen estadístico del índice. */
 export function indexStats(db: Db): {
   nodes: number;
@@ -488,6 +552,8 @@ export function indexStats(db: Db): {
   chunks: number;
   vectors: number;
   byType: Array<{ type: string; count: number }>;
+  requirementsByStatus: Record<string, number>;
+  recentDecisions: RecentDecisionSummary[];
   provider: string | null;
   dim: number | null;
   indexedAt: string | null;
@@ -502,6 +568,27 @@ export function indexStats(db: Db): {
     vectors = 0;
   }
 
+  const reqRows = db
+    .prepare(
+      "SELECT COALESCE(status, 'unknown') AS status, count(*) AS count FROM nodes WHERE type = 'requirement' GROUP BY status ORDER BY count DESC",
+    )
+    .all() as Array<{ status: string; count: number }>;
+  const requirementsByStatus: Record<string, number> = {};
+  for (const row of reqRows) {
+    requirementsByStatus[row.status] = row.count;
+  }
+
+  const decRows = db
+    .prepare(
+      "SELECT id, title, name, updated_at FROM nodes WHERE type = 'decision' ORDER BY COALESCE(updated_at, '') DESC, id DESC LIMIT 3",
+    )
+    .all() as Array<{ id: string; title: string | null; name: string; updated_at: string | null }>;
+  const recentDecisions: RecentDecisionSummary[] = decRows.map((r) => ({
+    id: r.id,
+    title: r.title ?? r.name,
+    date: r.updated_at ? r.updated_at.slice(0, 10) : null,
+  }));
+
   return {
     nodes: count("SELECT count(*) AS c FROM nodes"),
     edges: count("SELECT count(*) AS c FROM edges"),
@@ -510,6 +597,8 @@ export function indexStats(db: Db): {
     byType: db
       .prepare("SELECT type, count(*) AS count FROM nodes GROUP BY type ORDER BY count DESC")
       .all() as Array<{ type: string; count: number }>,
+    requirementsByStatus,
+    recentDecisions,
     provider: getMeta(db, "embedding_provider"),
     dim: getMeta(db, "embedding_dim") ? Number(getMeta(db, "embedding_dim")) : null,
     indexedAt: getMeta(db, "indexed_at"),

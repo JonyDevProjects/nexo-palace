@@ -13,7 +13,7 @@ import { type EmbeddingProvider } from "./embedder.ts";
 
 /** Opciones de una consulta híbrida. */
 export interface QueryOptions {
-  /** Filtro de alcance: tipo de nodo (`doc`, `code`, `test`, `taste`, `requirement`) o `all`. */
+  /** Filtro de alcance: tipo de nodo (`doc`, `code`, `test`, `taste`, `requirement`, `decision`) o `all`. */
   scope?: string;
   /** Máximo de resultados a devolver. */
   limit?: number;
@@ -21,6 +21,8 @@ export interface QueryOptions {
   pathPrefix?: string;
   /** Devuelve el contenido completo de los fragmentos (por defecto, `true`). */
   includeContent?: boolean;
+  /** Criterio de ordenación: `relevance` (por defecto, RRF) o `recent` (más recientes primero). */
+  sort?: "relevance" | "recent";
   /**
    * Modo de búsqueda.
    * - `hybrid` (por defecto): BM25 + coincidencia literal + vectorial.
@@ -40,6 +42,7 @@ export interface SearchResult {
   name: string;
   title: string | null;
   status: string | null;
+  updatedAt: string | null;
   headerPath: string | null;
   content: string;
   /** Puntuación fusionada (RRF). */
@@ -105,6 +108,26 @@ interface ChunkRow {
   name: string;
   title: string | null;
   status: string | null;
+  updated_at: string | null;
+}
+
+/** Construye cláusulas SQL adicionales para `scope` y `pathPrefix`. */
+function buildNodeFilterSql(
+  types: string[] | null,
+  pathPrefix: string | undefined,
+): { clauses: string[]; params: string[] } {
+  const clauses: string[] = [];
+  const params: string[] = [];
+  if (types && types.length > 0) {
+    clauses.push(`n.type IN (${types.map(() => "?").join(",")})`);
+    params.push(...types);
+  }
+  if (pathPrefix) {
+    const escaped = pathPrefix.replace(/[\\%_]/g, (m) => `\\${m}`);
+    clauses.push("n.path LIKE ? ESCAPE '\\'");
+    params.push(`${escaped}%`);
+  }
+  return { clauses, params };
 }
 
 /**
@@ -119,6 +142,45 @@ export async function search(
   const limit = options.limit ?? 8;
   const types = scopeTypes(options.scope);
   const pathPrefix = options.pathPrefix;
+  const sortMode = options.sort ?? "relevance";
+  const nodeFilter = buildNodeFilterSql(types, pathPrefix);
+  const filterSql = nodeFilter.clauses.length > 0 ? ` AND ${nodeFilter.clauses.join(" AND ")}` : "";
+  const candidateLimit = sortMode === "recent" ? Math.max(limit * 10, 40) : limit * 8;
+
+  // Atajo para consultas comodín (`*` o vacías) ordenadas por recencia.
+  if (sortMode === "recent" && (query.trim() === "" || query.trim() === "*")) {
+    const whereSql = nodeFilter.clauses.length > 0 ? `WHERE ${nodeFilter.clauses.join(" AND ")}` : "";
+    const rows = db
+      .prepare(
+        `SELECT c.id, c.node_id, c.content, c.header_path, c.req_ids,
+                n.type, n.path, n.name, n.title, n.status, n.updated_at
+         FROM chunks c
+         JOIN nodes n ON n.id = c.node_id
+         ${whereSql}
+         ORDER BY COALESCE(n.updated_at, '') DESC, c.id DESC
+         LIMIT ?`,
+      )
+      .all(...nodeFilter.params, limit) as ChunkRow[];
+    return rows.map((chunk) => ({
+      chunkId: chunk.id,
+      nodeId: chunk.node_id,
+      nodeType: chunk.type,
+      path: chunk.path,
+      name: chunk.name,
+      title: chunk.title,
+      status: chunk.status,
+      updatedAt: chunk.updated_at ?? null,
+      headerPath: chunk.header_path,
+      content: options.includeContent === false ? "" : chunk.content,
+      score: 0,
+      lexicalRank: null,
+      vectorRank: null,
+      bm25: null,
+      distance: null,
+      literal: false,
+      requirementIds: chunk.req_ids ? chunk.req_ids.split(",").filter(Boolean) : [],
+    }));
+  }
 
   const mode = options.mode ?? "hybrid";
   const useLexical = mode !== "vector";
@@ -133,17 +195,17 @@ export async function search(
   if (ftsExpr) {
     const sql = `
       SELECT c.id, c.node_id, c.content, c.header_path, c.req_ids,
-             n.type, n.path, n.name, n.title, n.status,
+             n.type, n.path, n.name, n.title, n.status, n.updated_at,
              bm25(chunks_fts) AS bm25_score
       FROM chunks_fts f
       JOIN chunks c ON c.id = f.chunk_id
       JOIN nodes  n ON n.id = c.node_id
-      WHERE chunks_fts MATCH ?
+      WHERE chunks_fts MATCH ?${filterSql}
       ORDER BY bm25_score
       LIMIT ?
     `;
     try {
-      const rows = db.prepare(sql).all(ftsExpr, limit * 8) as Array<
+      const rows = db.prepare(sql).all(ftsExpr, ...nodeFilter.params, candidateLimit) as Array<
         ChunkRow & { bm25_score: number }
       >;
       for (const row of rows) {
@@ -159,6 +221,7 @@ export async function search(
             name: row.name,
             title: row.title,
             status: row.status,
+            updated_at: row.updated_at,
           },
           bm25: row.bm25_score,
         });
@@ -173,14 +236,16 @@ export async function search(
   if (identifiers.length > 0) {
     const sql = `
       SELECT c.id, c.node_id, c.content, c.header_path, c.req_ids,
-             n.type, n.path, n.name, n.title, n.status
+             n.type, n.path, n.name, n.title, n.status, n.updated_at
       FROM chunks c
       JOIN nodes n ON n.id = c.node_id
-      WHERE ${identifiers.map(() => "c.content LIKE ? ESCAPE '\\'").join(" OR ")}
+      WHERE (${identifiers.map(() => "c.content LIKE ? ESCAPE '\\'").join(" OR ")})${filterSql}
       LIMIT ?
     `;
     const pattern = (s: string): string => `%${s.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
-    const rows = db.prepare(sql).all(...identifiers.map(pattern), limit * 8) as ChunkRow[];
+    const rows = db
+      .prepare(sql)
+      .all(...identifiers.map(pattern), ...nodeFilter.params, candidateLimit) as ChunkRow[];
     for (const row of rows) {
       literalHits.add(row.id);
       if (!lexical.has(row.id)) {
@@ -216,7 +281,7 @@ export async function search(
       const chunkRows = db
         .prepare(
           `SELECT c.id, c.node_id, c.content, c.header_path, c.req_ids,
-                  n.type, n.path, n.name, n.title, n.status
+                  n.type, n.path, n.name, n.title, n.status, n.updated_at
            FROM chunks c JOIN nodes n ON n.id = c.node_id
            WHERE c.id IN (${placeholders})`,
         )
@@ -280,6 +345,7 @@ export async function search(
       name: chunk.name,
       title: chunk.title,
       status: chunk.status,
+      updatedAt: chunk.updated_at ?? null,
       headerPath: chunk.header_path,
       content: options.includeContent === false ? "" : chunk.content,
       score: Number(score.toFixed(6)),
@@ -292,6 +358,13 @@ export async function search(
     });
   }
 
-  results.sort((a, b) => b.score - a.score);
+  if (sortMode === "recent") {
+    results.sort((a, b) => {
+      const cmp = (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "");
+      return cmp !== 0 ? cmp : b.score - a.score;
+    });
+  } else {
+    results.sort((a, b) => b.score - a.score);
+  }
   return results.slice(0, limit);
 }

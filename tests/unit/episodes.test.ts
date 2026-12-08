@@ -11,6 +11,7 @@ import {
   pruneMemories,
   recordDecision,
 } from "../../src/episodes.ts";
+import { ingestDocuments } from "../../src/ingest-docs.ts";
 
 describe("episodes: deleteMemories & pruneMemories", () => {
   const tempDirs: string[] = [];
@@ -149,5 +150,50 @@ describe("episodes: deleteMemories & pruneMemories", () => {
     expect(res.deletedCount).toBe(3);
     expect(db.prepare("SELECT COUNT(*) as c FROM episodes").get()).toEqual({ c: 0 });
     expect(db.prepare("SELECT id FROM nodes WHERE id = ?").get("code:src/temp.ts")).toBeUndefined();
+  });
+
+  it("ingestDocuments desduplica decisiones usando Episodio ID y purga nodos duplicados previos", async () => {
+    const dir = setupWorkspace();
+    const db = openDb(join(dir, ".nexo-palace", "memory.sqlite"));
+    const provider = new OfflineEmbeddingProvider();
+    ensureVecTable(db, provider.dim, provider.name);
+
+    const recorded = await recordDecision(
+      {
+        context: "Duplicación entre memory_record_decision y memory_map",
+        decision: "Extraer Episodio ID en parseAsDecisions para evitar duplicados",
+        tags: ["dedup", "4.8"],
+        relatedFiles: ["src/keep.ts"],
+      },
+      db,
+      provider,
+    );
+
+    // Simular un nodo duplicado heredado de versiones anteriores (`decision:<fecha>:<titulo>`)
+    upsertNode(db, {
+      id: "decision:2026-11-17:Extraer-Episodio-ID-en-parseAsDecisions-",
+      type: "decision",
+      path: "docs/decisions.md",
+      name: "Extraer Episodio ID en parseAsDecisions para evitar duplicados",
+      status: "accepted",
+      title: "Extraer Episodio ID en parseAsDecisions para evitar duplicados",
+    });
+
+    await ingestDocuments(provider, { db });
+
+    const decisionNodes = db
+      .prepare("SELECT id FROM nodes WHERE type = 'decision'")
+      .all() as Array<{ id: string }>;
+    expect(decisionNodes.map((n) => n.id)).toEqual([recorded.id]);
+
+    // Simular reconstrucción desde cero de la base manteniendo docs/decisions.md
+    db.prepare("DELETE FROM episodes").run();
+    db.prepare("DELETE FROM nodes WHERE type = 'decision'").run();
+    await ingestDocuments(provider, { db });
+
+    const rebuiltNodes = db
+      .prepare("SELECT id FROM nodes WHERE type = 'decision'")
+      .all() as Array<{ id: string }>;
+    expect(rebuiltNodes.map((n) => n.id)).toEqual([recorded.id]);
   });
 });
