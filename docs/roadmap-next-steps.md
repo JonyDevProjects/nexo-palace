@@ -85,6 +85,14 @@ Este documento consolida todo lo pendiente recogido en [session-audit-2025-11-13
 
 ---
 
+### P7 — Higiene del protocolo MCP: `serverInfo.version` e `instructions` autogeneradas (Issue #7)
+- Especificación técnica formal en [`docs/specs/P7-mcp-protocol-metadata.md`](./specs/P7-mcp-protocol-metadata.md).
+- **Problema:** el handshake MCP declara una versión literal (`0.2.0`) desalineada con `package.json` (`0.3.0`), y el campo `instructions` documenta solo 5 de las 7 herramientas registradas (`memory_status` y `memory_path` quedan ausentes; `memory_delete`/`memory_prune` también tras el merge de `feat/memory-delete-prune`). El CLI no expone `--version` y descarta el flag en silencio.
+- **Solución:** `src/version.ts` como fuente única de verdad de la versión, catálogo único de herramientas (`src/tool-catalog.ts`) del que se generan tanto `instructions` como el protocolo multi-harness (`buildAgentProtocolMarkdown()`), y flag `--version`/`-v` en el CLI.
+- **Criterio de cierre:** test de paridad tools↔instructions (ambas direcciones) y de consistencia de versión, ejecutándose en CI, que bloquee la reaparición de la deriva.
+
+---
+
 ## 3. Evolución de Trazabilidad y Memoria (Inspirado en Graphify / Engram)
 
 ### T1 — Aristas tipadas por confianza (`EXTRACTED` vs `INFERRED`)
