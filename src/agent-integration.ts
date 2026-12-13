@@ -175,7 +175,7 @@ export function buildAgentProtocolMarkdown(projectName: string, palaceCommand = 
     "- **Estado y salud operativa:** usa `memory_status({})` + `memory_drift({ dryRun: true })` (y verificación en vivo como `git log`, `npm test` o `typecheck` si hace falta). NO invoques `memory_trace` para preguntas de estado general.",
     "- **Búsqueda documental o de decisiones:** usa `memory_query({ query, scope: \"doc\", limit: 3 })` (o `scope: \"decision\"`, `sort: \"recent\"`, `includeContent: false` para listados compactos) antes de leer archivos a ciegas o usar `find`/`grep`.",
     "- **Exploración de código y dependencias:** usa `memory_trace({ entity, depth: 1 })` acotado exclusivamente a archivos de código/tests/docs Markdown o símbolos concretos (no JSON como `package.json`).",
-    `- **Respaldo CLI (si \`memory_*\` no está en tus herramientas MCP activas):** no fuerces la llamada MCP; usa \`${palaceCommand} stats\`, \`${palaceCommand} drift --dry-run\`, \`${palaceCommand} query "<texto>" --scope doc --limit 3\` o \`${palaceCommand} trace "<entidad>" --depth 1\`.`,
+    `- **Respaldo CLI (si \`memory_*\` no está en tus herramientas MCP activas):** no fuerces la llamada MCP; usa \`${palaceCommand} stats\`, \`${palaceCommand} drift --dry-run\`, \`${palaceCommand} query "<texto>" --scope doc --limit 3 [--no-content] [--sort recent]\` o \`${palaceCommand} trace "<entidad>" --depth 1\`.`,
     "",
     "## 2. Registro de Decisiones",
     "- Cuando adoptes un patrón arquitectónico, elijas una biblioteca, cambies un contrato o resuelvas un bug no trivial, invoca `memory_record_decision({ context, decision, tags?, relatedFiles? })`.",
