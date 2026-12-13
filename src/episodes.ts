@@ -12,10 +12,10 @@
  * El texto de la decisión se indexa con embeddings para que `memory_query`
  * la recupere por significado y no solo por coincidencia literal.
  */
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getConfig, projectRoot } from "./config.ts";
-import { type Db, insertVector, openDb, replaceChunks, upsertEdge, upsertNode } from "./db.ts";
+import { type Db, deleteNode, insertVector, openDb, replaceChunks, upsertEdge, upsertNode } from "./db.ts";
 import { type EmbeddingProvider, createEmbeddingProvider } from "./embedder.ts";
 
 /** Entrada de una decisión. */
@@ -59,8 +59,14 @@ export async function recordDecision(
   db: Db = openDb(),
   provider?: EmbeddingProvider,
 ): Promise<RecordedDecision> {
-  const createdAt = new Date().toISOString();
-  const id = `decision:${createdAt.replace(/[:.]/g, "-")}`;
+  let ts = Date.now();
+  let createdAt = new Date(ts).toISOString();
+  let id = `decision:${createdAt.replace(/[:.]/g, "-")}`;
+  while (db.prepare("SELECT 1 FROM episodes WHERE id = ?").get(id)) {
+    ts += 1;
+    createdAt = new Date(ts).toISOString();
+    id = `decision:${createdAt.replace(/[:.]/g, "-")}`;
+  }
   const tags = input.tags ?? [];
   const relatedFiles = input.relatedFiles ?? [];
 
@@ -185,3 +191,316 @@ const HEADER = `# Decisiones
 > Este fichero lo mantiene el Nexo-Palace Engine a través de \`memory_record_decision\`.
 
 `;
+
+/** Filtros para eliminar entradas de memoria de forma selectiva. */
+export interface DeleteMemoryInput {
+  id?: string;
+  ids?: string[];
+  tag?: string;
+  tags?: string[];
+  pathPrefix?: string;
+  files?: string[];
+  dryRun?: boolean;
+}
+
+/** Resultado de `deleteMemories`. */
+export interface DeleteMemoryResult {
+  dryRun: boolean;
+  matchedCount: number;
+  deletedCount: number;
+  deletedIds: string[];
+  updatedTasteFile: string | null;
+}
+
+/** Opciones para podar memorias obsoletas. */
+export interface PruneMemoryInput {
+  olderThan?: string;
+  missingFiles?: boolean;
+  dryRun?: boolean;
+}
+
+/** Resultado de `pruneMemories`. */
+export interface PruneMemoryResult {
+  dryRun: boolean;
+  matchedCount: number;
+  deletedCount: number;
+  deletedIds: string[];
+  reasons: Record<string, string[]>;
+  updatedTasteFile: string | null;
+}
+
+function normalizePathFilter(value: string): string {
+  return value.replace(/^\.\//, "");
+}
+
+function parseNodeMeta(raw: string | null): { tags?: string[]; relatedFiles?: string[] } {
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw) as { tags?: string[]; relatedFiles?: string[] };
+  } catch {
+    return {};
+  }
+}
+
+/** Convierte duraciones como `7d`, `24h`, `30m`, `2w` a milisegundos. */
+export function parseDurationMs(duration: string): number {
+  const match = duration.trim().match(/^(\d+)\s*(ms|s|m|h|d|w)$/i);
+  if (!match) {
+    throw new Error(
+      `Duración inválida '${duration}'. Usa formatos como '7d', '24h', '30m', '2w'.`,
+    );
+  }
+  const amount = Number(match[1]);
+  const unit = match[2].toLowerCase();
+  const multipliers: Record<string, number> = {
+    ms: 1,
+    s: 1000,
+    m: 60_000,
+    h: 3_600_000,
+    d: 86_400_000,
+    w: 604_800_000,
+  };
+  return amount * multipliers[unit];
+}
+
+/** Elimina de `decisionsFile` los bloques `### ...` asociados a los IDs borrados. */
+function removeTasteDecisions(idsToRemove: Set<string>): string | null {
+  if (idsToRemove.size === 0) return null;
+  const relPath = getConfig().decisionsFile;
+  const fullPath = tasteDecisionsFile();
+  if (!existsSync(fullPath)) return null;
+
+  let content: string;
+  try {
+    content = readFileSync(fullPath, "utf8");
+  } catch {
+    return null;
+  }
+
+  const lines = content.split(/\r?\n/);
+  const kept: string[] = [];
+  let i = 0;
+  let changed = false;
+
+  while (i < lines.length) {
+    if (lines[i].startsWith("### ")) {
+      const blockLines: string[] = [lines[i]];
+      i += 1;
+      while (i < lines.length && !lines[i].startsWith("### ")) {
+        blockLines.push(lines[i]);
+        i += 1;
+      }
+      const blockText = blockLines.join("\n");
+      const epMatch = blockText.match(/\*\*Episodio:\*\*\s*`([^`]+)`/);
+      if (epMatch && idsToRemove.has(epMatch[1])) {
+        changed = true;
+        continue;
+      }
+      kept.push(...blockLines);
+    } else {
+      kept.push(lines[i]);
+      i += 1;
+    }
+  }
+
+  if (!changed) return null;
+  writeFileSync(fullPath, `${kept.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd()}\n`, "utf8");
+  return relPath;
+}
+
+function executeDeletion(db: Db, ids: string[]): { deletedCount: number; updatedTasteFile: string | null } {
+  const idSet = new Set(ids);
+  const delEpisode = db.prepare("DELETE FROM episodes WHERE id = ?");
+  for (const id of idSet) {
+    deleteNode(db, id);
+    delEpisode.run(id);
+  }
+  const decisionIds = new Set(ids.filter((id) => id.startsWith("decision:")));
+  const updatedTasteFile = removeTasteDecisions(decisionIds);
+  return { deletedCount: idSet.size, updatedTasteFile };
+}
+
+/**
+ * Elimina entradas de memoria (decisiones, nodos y sus chunks/vectores/aristas)
+ * filtrando por ID, etiquetas o prefijo/lista de rutas.
+ */
+export function deleteMemories(
+  input: DeleteMemoryInput,
+  db: Db = openDb(),
+): DeleteMemoryResult {
+  const idFilters = new Set<string>([
+    ...(input.id ? [input.id] : []),
+    ...(input.ids ?? []),
+  ]);
+  const tagFilters = new Set<string>([
+    ...(input.tag ? [input.tag] : []),
+    ...(input.tags ?? []),
+  ]);
+  const pathPrefix = input.pathPrefix ? normalizePathFilter(input.pathPrefix) : undefined;
+  const fileFilters = new Set<string>((input.files ?? []).map(normalizePathFilter));
+
+  if (idFilters.size === 0 && tagFilters.size === 0 && !pathPrefix && fileFilters.size === 0) {
+    throw new Error(
+      "Debes especificar al menos un filtro: id, ids, tag, tags, pathPrefix o files.",
+    );
+  }
+
+  const rows = db
+    .prepare("SELECT id, type, path, meta FROM nodes")
+    .all() as Array<{ id: string; type: string; path: string | null; meta: string | null }>;
+  const episodeRows = db
+    .prepare("SELECT id, tags FROM episodes")
+    .all() as Array<{ id: string; tags: string | null }>;
+  const episodeTagsById = new Map<string, string[]>(
+    episodeRows.map((e) => [
+      e.id,
+      (e.tags ?? "")
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean),
+    ]),
+  );
+
+  const matchedIds = new Set<string>();
+  const allCandidateIds = new Set<string>([
+    ...rows.map((r) => r.id),
+    ...episodeRows.map((e) => e.id),
+  ]);
+  const nodeById = new Map(rows.map((r) => [r.id, r]));
+
+  for (const candidateId of allCandidateIds) {
+    const node = nodeById.get(candidateId);
+    const meta = parseNodeMeta(node?.meta ?? null);
+
+    if (idFilters.size > 0 && !idFilters.has(candidateId)) {
+      continue;
+    }
+
+    if (tagFilters.size > 0) {
+      const nodeTags = new Set<string>([
+        ...(meta.tags ?? []),
+        ...(episodeTagsById.get(candidateId) ?? []),
+      ]);
+      const hasTag = [...tagFilters].some((t) => nodeTags.has(t));
+      if (!hasTag) continue;
+    }
+
+    if (pathPrefix || fileFilters.size > 0) {
+      const candidatePaths = [
+        ...(node?.path ? [normalizePathFilter(node.path)] : []),
+        ...(meta.relatedFiles ?? []).map(normalizePathFilter),
+      ];
+      const matchesPath = candidatePaths.some((p) => {
+        if (pathPrefix && p.startsWith(pathPrefix)) return true;
+        if (fileFilters.size > 0 && fileFilters.has(p)) return true;
+        return false;
+      });
+      if (!matchesPath) continue;
+    }
+
+    matchedIds.add(candidateId);
+  }
+
+  const deletedIds = [...matchedIds].sort();
+  const dryRun = input.dryRun ?? false;
+  if (dryRun || deletedIds.length === 0) {
+    return {
+      dryRun,
+      matchedCount: deletedIds.length,
+      deletedCount: 0,
+      deletedIds,
+      updatedTasteFile: null,
+    };
+  }
+
+  const { deletedCount, updatedTasteFile } = executeDeletion(db, deletedIds);
+  return {
+    dryRun: false,
+    matchedCount: deletedIds.length,
+    deletedCount,
+    deletedIds,
+    updatedTasteFile,
+  };
+}
+
+/**
+ * Poda memorias obsoletas por antigüedad (`olderThan`) o por archivos
+ * inexistentes en disco (`missingFiles`).
+ */
+export function pruneMemories(
+  input: PruneMemoryInput,
+  db: Db = openDb(),
+): PruneMemoryResult {
+  if (!input.olderThan && !input.missingFiles) {
+    throw new Error("Debes especificar al menos una condición: olderThan o missingFiles.");
+  }
+
+  const reasons: Record<string, string[]> = {};
+  const addReason = (id: string, reason: string): void => {
+    if (!reasons[id]) reasons[id] = [];
+    if (!reasons[id].includes(reason)) reasons[id].push(reason);
+  };
+
+  if (input.olderThan) {
+    const ms = parseDurationMs(input.olderThan);
+    const cutoffIso = new Date(Date.now() - ms).toISOString();
+    const oldEpisodes = db
+      .prepare("SELECT id, created_at FROM episodes WHERE created_at < ?")
+      .all(cutoffIso) as Array<{ id: string; created_at: string }>;
+    for (const ep of oldEpisodes) {
+      addReason(ep.id, `olderThan(${input.olderThan})`);
+    }
+    const oldDecisionNodes = db
+      .prepare("SELECT id, updated_at FROM nodes WHERE type = 'decision' AND updated_at IS NOT NULL AND updated_at < ?")
+      .all(cutoffIso) as Array<{ id: string; updated_at: string }>;
+    for (const node of oldDecisionNodes) {
+      addReason(node.id, `olderThan(${input.olderThan})`);
+    }
+  }
+
+  if (input.missingFiles) {
+    const root = projectRoot();
+    const fileNodes = db
+      .prepare("SELECT id, type, path, meta FROM nodes")
+      .all() as Array<{ id: string; type: string; path: string | null; meta: string | null }>;
+
+    for (const node of fileNodes) {
+      if (node.type === "decision") {
+        const meta = parseNodeMeta(node.meta);
+        const related = meta.relatedFiles ?? [];
+        if (related.length > 0 && related.every((f) => !existsSync(join(root, normalizePathFilter(f))))) {
+          addReason(node.id, "missingFiles");
+        }
+      } else if (
+        (node.type === "code" || node.type === "doc" || node.type === "test" || node.type === "taste") &&
+        node.path &&
+        !existsSync(join(root, normalizePathFilter(node.path)))
+      ) {
+        addReason(node.id, "missingFiles");
+      }
+    }
+  }
+
+  const deletedIds = Object.keys(reasons).sort();
+  const dryRun = input.dryRun ?? false;
+  if (dryRun || deletedIds.length === 0) {
+    return {
+      dryRun,
+      matchedCount: deletedIds.length,
+      deletedCount: 0,
+      deletedIds,
+      reasons,
+      updatedTasteFile: null,
+    };
+  }
+
+  const { deletedCount, updatedTasteFile } = executeDeletion(db, deletedIds);
+  return {
+    dryRun: false,
+    matchedCount: deletedIds.length,
+    deletedCount,
+    deletedIds,
+    reasons,
+    updatedTasteFile,
+  };
+}

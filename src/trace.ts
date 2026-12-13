@@ -109,7 +109,7 @@ export function resolveEntity(entity: string, db: Db): { node: NodeRow | null; c
  * elemento lleva su `distance` para que el agente distinga lo directo de lo
  * transitivo.
  */
-export function traceEntity(entity: string, depth = 2, db: Db = openDb()): TraceResult {
+export function traceEntity(entity: string, depth = 1, db: Db = openDb()): TraceResult {
   const { node, candidates } = resolveEntity(entity, db);
 
   const empty: TraceResult = {
@@ -332,7 +332,21 @@ export function traceEntity(entity: string, depth = 2, db: Db = openDb()): Trace
 
   requirements.sort(byDistance);
   tests.sort(byDistance);
-  documents.sort(byDistance);
+  documents.sort((a, b) => {
+    const distDiff = a.distance - b.distance;
+    if (distDiff !== 0) return distDiff;
+    const aWeak = a.via === "path-mention" ? 1 : 0;
+    const bWeak = b.via === "path-mention" ? 1 : 0;
+    return aWeak - bWeak;
+  });
+  const MAX_PATH_MENTION_DOCS = 5;
+  let pathMentionCount = 0;
+  const compactedDocuments = documents.filter((doc) => {
+    if (doc.via !== "path-mention") return true;
+    if (doc.distance > 1) return false;
+    pathMentionCount++;
+    return pathMentionCount <= MAX_PATH_MENTION_DOCS;
+  });
   taste.sort(byDistance);
   dependencies.sort(byDistance);
   dependents.sort(byDistance);
@@ -345,7 +359,7 @@ export function traceEntity(entity: string, depth = 2, db: Db = openDb()): Trace
     candidates: candidates.map(toTraceNode),
     requirements,
     tests,
-    documents,
+    documents: compactedDocuments,
     taste,
     dependencies,
     dependents,

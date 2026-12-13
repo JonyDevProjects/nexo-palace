@@ -169,13 +169,13 @@ export function buildAgentProtocolMarkdown(projectName: string, palaceCommand = 
     `# Memoria Activa del Proyecto (${projectName}) — Nexo-Palace`,
     "",
     "Este repositorio cuenta con el servidor MCP `nexo-palace` (índice híbrido semántico + léxico y grafo de trazabilidad).",
-    "Para reducir tokens, evitar lecturas innecesarias y mantener la trazabilidad, sigue este protocolo:",
+    "Para reducir tokens, evitar lecturas innecesarias y mantener la trazabilidad, sigue esta matriz por intención:",
     "",
-    "## 1. Exploración (ANTES de hacer `find`/`grep` masivos o leer múltiples archivos)",
-    "- Usa `memory_query({ query, scope?, limit?, pathPrefix? })` con palabras clave o IDs (`RF`, `US`, `EPC`, `ADR`) para localizar especificaciones, código relevante y convenciones (`taste`).",
-    "- Usa `memory_trace({ entity, depth? })` sobre los archivos o símbolos clave que vayas a modificar para conocer sus dependencias, tests vinculados y requisitos implementados.",
-    "- Una vez localizados los archivos exactos, lee únicamente los fragmentos o rangos necesarios.",
-    `- Si las herramientas \`memory_*\` no figuran en tu lista MCP activa de la sesión, no fuerces la llamada MCP; usa el CLI (\`${palaceCommand} query\`, \`${palaceCommand} trace\`) como respaldo.`,
+    "## 1. Matriz de Decisión por Intención",
+    "- **Estado y salud operativa:** usa `memory_status({})` + `memory_drift({ dryRun: true })` (y verificación en vivo como `git log`, `npm test` o `typecheck` si hace falta). NO invoques `memory_trace` para preguntas de estado general.",
+    "- **Búsqueda documental o de decisiones:** usa `memory_query({ query, scope: \"doc\", limit: 3 })` (o `scope: \"decision\"`, `sort: \"recent\"`, `includeContent: false` para listados compactos) antes de leer archivos a ciegas o usar `find`/`grep`.",
+    "- **Exploración de código y dependencias:** usa `memory_trace({ entity, depth: 1 })` acotado exclusivamente a archivos de código/tests/docs Markdown o símbolos concretos (no JSON como `package.json`).",
+    `- **Respaldo CLI (si \`memory_*\` no está en tus herramientas MCP activas):** no fuerces la llamada MCP; usa \`${palaceCommand} stats\`, \`${palaceCommand} drift --dry-run\`, \`${palaceCommand} query "<texto>" --scope doc --limit 3 [--no-content] [--sort recent]\` o \`${palaceCommand} trace "<entidad>" --depth 1\`.`,
     "",
     "## 2. Registro de Decisiones",
     "- Cuando adoptes un patrón arquitectónico, elijas una biblioteca, cambies un contrato o resuelvas un bug no trivial, invoca `memory_record_decision({ context, decision, tags?, relatedFiles? })`.",
@@ -183,7 +183,6 @@ export function buildAgentProtocolMarkdown(projectName: string, palaceCommand = 
     "## 3. Sincronización y Cierre",
     `- Tras completar cambios en código o documentación, ejecuta \`memory_map({})\` (o \`${palaceCommand} map\`) para mantener sincronizados el grafo AST y los embeddings.`,
     `- Antes de cerrar la tarea, ejecuta \`memory_drift({ dryRun: true })\` (o \`${palaceCommand} drift --dry-run\`) para comprobar si algún requisito vinculado requiere revisión.`,
-    "- Usa `memory_status({})` si necesitas verificar qué proyecto y proveedor están activos.",
     "",
   ].join("\n");
 }
@@ -245,7 +244,7 @@ function buildAntigravitySessionHookScript(palaceCommand = "nxpl"): string {
     "",
     "  const dbExists = fs.existsSync(path.join(root, '.nexo-palace', 'memory.sqlite3'));",
     "  const msg = dbExists",
-    `    ? 'Nexo-Palace disponible para este proyecto. Si las herramientas memory_* están en tu lista MCP activa, úsalas antes de explorar con grep/read_file: memory_query(query, scope?, limit?, pathPrefix?), memory_trace(entity, depth?), memory_record_decision(context, decision, tags?, relatedFiles?), memory_map() y memory_drift(dryRun?). Si memory_* no figura en tu lista MCP activa, no fuerces la llamada MCP y usa \`${safeCli}\` como respaldo.'`,
+    `    ? 'Nexo-Palace activo. MCP (si memory_* está disponible): estado -> memory_status() + memory_drift(dryRun:true) [NO memory_trace]; docs/decisiones -> memory_query(query, scope:"doc"|"decision", limit:3, includeContent?:false, sort?:"recent"); código/símbolos -> memory_trace(entity, depth:1); registro/cierre -> memory_record_decision(), memory_map(). Respaldo CLI (sin leer SKILL.md ni --help): \`${safeCli} stats\` | \`${safeCli} drift --dry-run\` | \`${safeCli} query "<q>" --scope doc --limit 3 [--no-content] [--sort recent]\` | \`${safeCli} trace "<entidad>" --depth 1\` | \`${safeCli} map\`.'`,
     `    : 'Nexo-Palace plugin instalado, pero aún no existe .nexo-palace/memory.sqlite3. Ejecuta memory_map() (si está disponible en tus herramientas MCP activas) o \`${safeCli} map\` para indexar el proyecto.';`,
     "",
     "  process.stdout.write(JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: msg } }] }));",
@@ -294,6 +293,28 @@ export function resolvePalaceCommand(projectRoot: string): string {
     }
   }
   return "npx --yes @ijonydev/nexo-palace";
+}
+
+/**
+ * Determina el comando apropiado para invocar Nexo-Palace desde shells externas
+ * (reglas de agentes, hooks y Git hooks), donde `./node_modules/.bin` no está en `$PATH`.
+ */
+export function resolveExternalPalaceCommand(projectRoot: string): string {
+  const cmd = resolvePalaceCommand(projectRoot);
+  return cmd === "nxpl" ? "npx --no-install nxpl" : cmd;
+}
+
+function formatGitHookCommand(cmd: string, args: string, suffix = ""): string {
+  if (cmd !== "npx --no-install nxpl") {
+    return `${cmd} ${args}${suffix}`;
+  }
+  return [
+    "if [ -x ./node_modules/.bin/nxpl ]; then",
+    `  ./node_modules/.bin/nxpl ${args}${suffix}`,
+    "else",
+    `  npx --no-install nxpl ${args}${suffix}`,
+    "fi",
+  ].join("\n");
 }
 
 /** Añade los scripts `palace:map`, `palace:drift` y `palace:stats` a `package.json`. */
@@ -369,19 +390,19 @@ export function installGitHooks(
     ];
   }
 
-  const cmd = resolvePalaceCommand(projectRoot);
+  const cmd = resolveExternalPalaceCommand(projectRoot);
 
   // `post-commit` usa `--best-effort`: actualiza el grafo preservando el proveedor
   // existente y sin bloquear el commit si el proveedor remoto/local está apagado.
   const postCommitBlock = [
     "# Sincroniza la memoria de Nexo-Palace tras el commit sin destruir vectores",
-    `${cmd} map --best-effort >/dev/null 2>&1 || true`,
+    formatGitHookCommand(cmd, "map --best-effort", " >/dev/null 2>&1 || true"),
   ].join("\n");
 
-  const driftCmd = options.strict ? `${cmd} drift --strict` : `${cmd} drift --dry-run`;
+  const driftArgs = options.strict ? "drift --strict" : "drift --dry-run";
   const prePushBlock = [
     "# Comprueba si hay requisitos afectados por deriva antes de push",
-    driftCmd,
+    formatGitHookCommand(cmd, driftArgs),
   ].join("\n");
 
   const entries: Array<{ name: string; block: string }> = [
@@ -434,7 +455,7 @@ export function initAgentIntegration(
 ): InitAgentReport {
   const dryRun = options.dryRun ?? false;
   const projectName = inferProjectName(projectRoot);
-  const palaceCommand = resolvePalaceCommand(projectRoot);
+  const palaceCommand = resolveExternalPalaceCommand(projectRoot);
   const mcpServerConfig = resolveMcpServerConfig(projectRoot);
   const packageVersion = readPackageVersion();
   const harnesses =

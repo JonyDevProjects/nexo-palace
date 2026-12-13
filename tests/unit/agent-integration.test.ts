@@ -17,6 +17,7 @@ import {
   ensurePackageScripts,
   initAgentIntegration,
   installGitHooks,
+  resolveExternalPalaceCommand,
   resolvePalaceCommand,
   upsertManagedBlock,
 } from "../../src/agent-integration.ts";
@@ -104,13 +105,15 @@ describe("agent-integration", () => {
     expect(mcpCfg.mcpServers["nexo-palace"].args).toEqual(["-y", "@ijonydev/nexo-palace", "serve"]);
     expect(mcpCfg.mcpServers["nexo-palace"].env).toBeUndefined();
 
-    // Regla de Cursor tiene alwaysApply: true
+    // Regla de Cursor tiene alwaysApply: true y matriz de decisión por intención
     const cursorMdc = readFileSync(join(dir, ".cursor", "rules", "nexo-palace.mdc"), "utf8");
     expect(cursorMdc).toContain("alwaysApply: true");
     expect(cursorMdc).toContain("memory_query");
     expect(cursorMdc).toContain("memory_map");
+    expect(cursorMdc).toContain("memory_status");
+    expect(cursorMdc).toContain("depth: 1");
 
-    // Hook SessionStart de Antigravity produce salida válida por stdout
+    // Hook SessionStart de Antigravity produce salida válida por stdout (con DB y sin DB)
     const pluginDir = join(dir, ".agents", "plugins", "nexo-palace");
     const hookScript = join(pluginDir, "hooks", "session-start.cjs");
     expect(existsSync(hookScript)).toBe(true);
@@ -124,6 +127,22 @@ describe("agent-integration", () => {
       injectSteps: Array<{ systemMessage: { systemMessage: string } }>;
     };
     expect(hookOut.injectSteps[0].systemMessage.systemMessage).toContain("memory_map");
+
+    mkdirSync(join(dir, ".nexo-palace"), { recursive: true });
+    writeFileSync(join(dir, ".nexo-palace", "memory.sqlite3"), "", "utf8");
+    const resWithDb = spawnSync(process.execPath, [hookScript], {
+      cwd: pluginDir,
+      input: JSON.stringify({ workspacePaths: [dir], cwd: dir }),
+      encoding: "utf8",
+    });
+    expect(resWithDb.status).toBe(0);
+    const hookOutWithDb = JSON.parse(resWithDb.stdout) as {
+      injectSteps: Array<{ systemMessage: { systemMessage: string } }>;
+    };
+    expect(hookOutWithDb.injectSteps[0].systemMessage.systemMessage).toContain("stats");
+    expect(hookOutWithDb.injectSteps[0].systemMessage.systemMessage).toContain("drift --dry-run");
+    expect(hookOutWithDb.injectSteps[0].systemMessage.systemMessage).toContain("trace");
+    expect(hookOutWithDb.injectSteps[0].systemMessage.systemMessage).toContain("--depth 1");
 
     // Idempotencia: segunda ejecución no produce cambios
     const second = initAgentIntegration(dir, {
@@ -245,5 +264,38 @@ describe("agent-integration", () => {
     });
     expect(hookOut.status).toBe(0);
     expect(hookOut.stdout).toContain("node bin/nexo-palace.js");
+  });
+
+  it("usa npx --no-install nxpl en reglas/hooks y fallback local en git hooks cuando está en devDependencies", () => {
+    const dir = makeTempDir();
+    mkdirSync(join(dir, ".git", "hooks"), { recursive: true });
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({ name: "consumer-dev", devDependencies: { "@ijonydev/nexo-palace": "^0.3.0" } }, null, 2),
+      "utf8",
+    );
+
+    expect(resolvePalaceCommand(dir)).toBe("nxpl");
+    expect(resolveExternalPalaceCommand(dir)).toBe("npx --no-install nxpl");
+
+    const report = initAgentIntegration(dir, { harnesses: ["antigravity", "cursor"] });
+    expect(report.palaceCommand).toBe("npx --no-install nxpl");
+
+    const ruleMd = readFileSync(join(dir, ".agents", "rules", "nexo-palace.md"), "utf8");
+    expect(ruleMd).toContain("npx --no-install nxpl map");
+
+    const hookScript = readFileSync(
+      join(dir, ".agents", "plugins", "nexo-palace", "hooks", "session-start.cjs"),
+      "utf8",
+    );
+    expect(hookScript).toContain("npx --no-install nxpl");
+
+    const postCommit = readFileSync(join(dir, ".git", "hooks", "post-commit"), "utf8");
+    expect(postCommit).toContain("./node_modules/.bin/nxpl map --best-effort");
+    expect(postCommit).toContain("npx --no-install nxpl map --best-effort");
+
+    const prePush = readFileSync(join(dir, ".git", "hooks", "pre-push"), "utf8");
+    expect(prePush).toContain("./node_modules/.bin/nxpl drift --dry-run");
+    expect(prePush).toContain("npx --no-install nxpl drift --dry-run");
   });
 });

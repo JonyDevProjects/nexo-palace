@@ -176,7 +176,7 @@ Si estás usando Claude Code, Cursor, Windsurf, Antigravity o CommandCode, puede
 > "Instala `@ijonydev/nexo-palace` como dependencia de desarrollo (`npm install -D @ijonydev/nexo-palace`). Configura `nexo-palace.config.json` con `"PALACE_EMBED_PROVIDER": "litert"` (u `"ollama"`), ejecuta `npx nxpl map` para cartografiar el repositorio y añade el servidor MCP con el comando `npx` y argumentos `["--no-install", "nxpl", "serve"]`."
 
 ### Prompt para usar Gemini API (Sin instalar servidores locales)
-> "Quiero instalar `@ijonydev/nexo-palace` con embeddings de Gemini. Instálalo como devDependency (`npm install -D @ijonydev/nexo-palace`), pon `"PALACE_EMBED_PROVIDER": "gemini"` en `nexo-palace.config.json` y asegúrate de que exista `GEMINI_API_KEY` en el `.env` (pídeme la clave si no la tienes). Luego corre `npx nxpl map` y registra el servidor MCP (`nxpl serve`)."
+> "Quiero instalar `@ijonydev/nexo-palace` con embeddings de Gemini. Instálalo como devDependency (`npm install -D @ijonydev/nexo-palace`), pon `"PALACE_EMBED_PROVIDER": "gemini"` en `nexo-palace.config.json` y asegúrate de que exista `GEMINI_API_KEY` en el `.env` (pídeme la clave si no la tienes). Luego corre `npx nxpl map` y registra el servidor MCP (`npx --no-install nxpl serve`)."
 
 ---
 

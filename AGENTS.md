@@ -1,12 +1,12 @@
 # Memoria Activa del Proyecto (nexo-palace) — Nexo-Palace
 
 Este repositorio utiliza el servidor MCP `nexo-palace` para consultar requisitos, arquitectura, trazabilidad y decisiones.
-Antes de realizar exploraciones extensas con `find`/`grep` o leer múltiples archivos completos, sigue este protocolo:
+Para reducir tokens, evitar exploraciones extensas con `find`/`grep` y mantener la trazabilidad, sigue esta matriz por intención:
 
-## 1. Exploración (Antes de leer o editar código)
-- Usa `memory_query({ query, scope?, limit?, pathPrefix? })` para localizar especificaciones, módulos clave y convenciones registradas (`docs/decisions.md`).
-- Usa `memory_trace({ entity, depth? })` sobre los archivos o símbolos que vayas a modificar para revisar dependencias, tests vinculados y requisitos relacionados.
-- Una vez localizados los archivos exactos, lee únicamente las líneas necesarias.
+## 1. Matriz de Decisión por Intención
+- **Estado y salud operativa:** usa `memory_status({})` + `memory_drift({ dryRun: true })` (o `npm run palace:stats` / `npm run palace:drift`) y verificación en vivo (`git log`, `npm test`, `typecheck`) si hace falta. NO invoques `memory_trace` para preguntas de estado general.
+- **Búsqueda documental o de decisiones:** usa `memory_query({ query, scope: "doc", limit: 3 })` (o `scope: "decision"`, `sort: "recent"`, `includeContent: false` para listados compactos) antes de leer archivos a ciegas o usar `find`/`grep`.
+- **Exploración de código y dependencias:** usa `memory_trace({ entity, depth: 1 })` acotado exclusivamente a archivos de código/tests/docs Markdown o símbolos concretos (no JSON como `package.json`). Lee únicamente las líneas necesarias.
 
 ## 2. Registro de Decisiones
 - Cuando adoptes un patrón arquitectónico, cambies un contrato público o resuelvas un bug complejo, invoca `memory_record_decision({ context, decision, tags?, relatedFiles? })`.
@@ -14,7 +14,6 @@ Antes de realizar exploraciones extensas con `find`/`grep` o leer múltiples arc
 ## 3. Sincronización y Cierre
 - Tras editar código o documentación, ejecuta `memory_map({})` (o `npm run palace:map`) para mantener sincronizados el grafo AST y los embeddings.
 - Antes de cerrar la tarea, ejecuta `memory_drift({ dryRun: true })` (o `npm run palace:drift`) para verificar si algún requisito vinculado requiere revisión.
-- Usa `memory_status({})` (o `npm run palace:stats`) para confirmar que el servidor MCP apunta a la raíz correcta del proyecto.
 
 ## Convenciones del Repositorio
 - Mantén importaciones relativas con extensión `.ts` explícita (`--experimental-strip-types`).

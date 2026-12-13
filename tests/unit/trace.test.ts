@@ -263,6 +263,46 @@ describe("Grafo de Trazabilidad y Resolución (trace.ts)", () => {
       expect(trace.dependencies).toEqual([]);
       expect(trace.dependents).toEqual([]);
     });
+
+    it("usa depth=1 por defecto y acota menciones débiles (via: 'path-mention') en documents", () => {
+      // Por defecto (depth=1), no incluye el requisito transitivo a 2 saltos (US-101)
+      const defaultTrace = traceEntity("src/server.ts", undefined, db);
+      expect(defaultTrace.requirements.some((r) => r.id === "req:RF-01")).toBe(true);
+      expect(defaultTrace.requirements.some((r) => r.id === "req:US-101")).toBe(false);
+
+      // Añadir 7 documentos con path-mention directo y 1 documento con path-mention transitivo (en config.ts)
+      for (let i = 1; i <= 7; i++) {
+        upsertNode(db, {
+          id: `doc:docs/mention-${i}.md`,
+          type: "doc",
+          path: `docs/mention-${i}.md`,
+          name: `mention-${i}.md`,
+        });
+        upsertEdge(db, {
+          sourceId: `doc:docs/mention-${i}.md`,
+          targetId: "code:server",
+          relation: "references",
+          meta: { via: "path-mention" },
+        });
+      }
+      upsertNode(db, {
+        id: "doc:docs/transitive.md",
+        type: "doc",
+        path: "docs/transitive.md",
+        name: "transitive.md",
+      });
+      upsertEdge(db, {
+        sourceId: "doc:docs/transitive.md",
+        targetId: "code:config",
+        relation: "references",
+        meta: { via: "path-mention" },
+      });
+
+      const bounded = traceEntity("src/server.ts", 2, db);
+      const pathMentions = bounded.documents.filter((d) => d.via === "path-mention");
+      expect(pathMentions.length).toBeLessThanOrEqual(5);
+      expect(bounded.documents.some((d) => d.id === "doc:docs/transitive.md")).toBe(false);
+    });
   });
 
   describe("Búsqueda de Caminos en el Grafo (findPath)", () => {

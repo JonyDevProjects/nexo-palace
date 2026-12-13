@@ -203,7 +203,7 @@ If you are using Claude Code, Cursor, Windsurf, Antigravity, or CommandCode, you
 > "Install `@ijonydev/nexo-palace` as a dev dependency (`npm install -D @ijonydev/nexo-palace`). Configure `nexo-palace.config.json` with `"PALACE_EMBED_PROVIDER": "litert"` (or `"ollama"`), run `npx nxpl map` to index the repository, and register the MCP server using command `npx` with args `["--no-install", "nxpl", "serve"]`."
 
 ### Gemini API Prompt (Without installing local inference servers)
-> "Install `@ijonydev/nexo-palace` as a dev dependency (`npm install -D @ijonydev/nexo-palace`), set `"PALACE_EMBED_PROVIDER": "gemini"` in `nexo-palace.config.json`, and ensure `GEMINI_API_KEY` is defined in `.env` (ask me for the key if not set). Then run `npx nxpl map` and register the MCP server (`nxpl serve`)."
+> "Install `@ijonydev/nexo-palace` as a dev dependency (`npm install -D @ijonydev/nexo-palace`), set `"PALACE_EMBED_PROVIDER": "gemini"` in `nexo-palace.config.json`, and ensure `GEMINI_API_KEY` is defined in `.env` (ask me for the key if not set). Then run `npx nxpl map` and register the MCP server (`npx --no-install nxpl serve`)."
 
 ---
 

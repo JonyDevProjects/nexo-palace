@@ -333,6 +333,19 @@ export async function ingestDocuments(
   // repositorio. Se usa parseAsDecisions (Opción C Refinada) que detecta
   // múltiples formatos y rutas estándar sin acoplarse a CommandCode.
   const decisions = parseAsDecisions(parsedFiles, getConfig().decisionsFile);
+  const validDecisionIds = new Set(decisions.map((d) => d.id));
+  const episodeIds = new Set(
+    (db.prepare("SELECT id FROM episodes").all() as Array<{ id: string }>).map((r) => r.id),
+  );
+  const staleDecisions = db
+    .prepare("SELECT id FROM nodes WHERE type = 'decision'")
+    .all() as Array<{ id: string }>;
+  for (const row of staleDecisions) {
+    if (!validDecisionIds.has(row.id) && !episodeIds.has(row.id)) {
+      deleteNode(db, row.id);
+    }
+  }
+
   for (const decision of decisions) {
     if (decision.episodeId) {
       const exists = db.prepare("SELECT id FROM nodes WHERE id = ?").get(decision.episodeId);
@@ -347,7 +360,7 @@ export async function ingestDocuments(
       status: "accepted",
       title: decision.title.slice(0, 120),
       meta: { context: decision.context, tags: decision.tags, relatedFiles: decision.relatedFiles },
-      updatedAt: new Date().toISOString(),
+      updatedAt: resolveDecisionTimestamp(decision),
     });
 
     // Fragmento indexable: la decisión debe poder recuperarse por búsqueda.
@@ -442,65 +455,20 @@ interface ParsedDecision {
   relatedFiles: string[];
 }
 
-/**
- * Reconstruye las decisiones a partir del fichero de decisiones del proyecto.
- *
- * El formato es el que escribe `memory_record_decision`:
- *
- *   ### 2026-11-12 — etiquetas
- *   * **Contexto:** ...
- *   * **Decisión:** ...
- *   * **Archivos relacionados:** a.ts, b.ts
- *   * **Episodio:** `decision:2026-11-12T09-44-18-523Z`
- */
-function parseDecisionFile(
-  parsedFiles: Array<{ relPath: string; raw: string }>,
-): ParsedDecision[] {
-  const decisions: ParsedDecision[] = [];
-  const decisionsPath = getConfig().decisionsFile;
-
-  for (const file of parsedFiles) {
-    if (file.relPath !== decisionsPath) continue;
-
-    // Cada bloque empieza con un encabezado `### fecha — etiquetas`.
-    const blocks = file.raw.split(/^###\s+/m).slice(1);
-    for (const block of blocks) {
-      const lines = block.split("\n");
-      const header = lines[0] ?? "";
-      const date = header.split("—")[0]?.trim() ?? "";
-      const tagPart = header.split("—")[1]?.trim() ?? "";
-
-      const context = /\*\*Contexto:\*\*\s*(.+)/.exec(block)?.[1]?.trim() ?? "";
-      const title = /\*\*Decisi[oó]n:\*\*\s*(.+)/.exec(block)?.[1]?.trim() ?? "";
-      const related = /\*\*Archivos relacionados:\*\*\s*(.+)/.exec(block)?.[1] ?? "";
-      const episodeId = /\*\*Episodio:\*\*\s*`([^`]+)`/.exec(block)?.[1] ?? null;
-
-      if (!title && !context) continue;
-
-      const relatedFiles = related
-        .split(",")
-        .map((f) => f.trim())
-        .filter(Boolean);
-
-      const tags = tagPart
-        .split(",")
-        .map((t) => t.trim())
-        .filter(Boolean);
-
-      decisions.push({
-        id: episodeId ?? `decision:${date}:${title.slice(0, 40)}`,
-        episodeId,
-        path: file.relPath,
-        title: title || context,
-        context,
-        date,
-        tags,
-        relatedFiles,
-      });
+/** Deriva un timestamp determinista para una decisión reconstruida desde Markdown. */
+function resolveDecisionTimestamp(decision: ParsedDecision): string {
+  if (decision.episodeId) {
+    const match = /^decision:(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/.exec(
+      decision.episodeId,
+    );
+    if (match) {
+      return `${match[1]}T${match[2]}:${match[3]}:${match[4]}.${match[5]}Z`;
     }
   }
-
-  return decisions;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(decision.date)) {
+    return `${decision.date}T00:00:00.000Z`;
+  }
+  return new Date().toISOString();
 }
 
 /**
@@ -541,6 +509,12 @@ interface RawADR {
   tags: string[];
   relatedFiles: string[];
   date: string;
+  episodeId?: string | null;
+}
+
+/** Extrae el ID de episodio original (`* **Episodio:** \`decision:...\``) si existe. */
+function extractEpisodeId(text: string): string | null {
+  return /\*\*Episodio:\*\*\s*`([^`]+)`/.exec(text)?.[1]?.trim() ?? null;
 }
 
 /**
@@ -578,13 +552,14 @@ function parseAsDecisions(
 
     const adrs = extractADRsFromContent(file.raw, file.relPath);
     for (const adr of adrs) {
+      const episodeId = adr.episodeId?.trim() || null;
       const epochId = adr.date
         ? `decision:${adr.date}:${adr.title.slice(0, 40).replace(/[^a-zA-Z0-9]/g, "-")}`
         : `decision:adr-${file.relPath.split("/").pop() ?? "unknown"}:${adr.title.slice(0, 40).replace(/[^a-zA-Z0-9]/g, "-")}`;
 
       decisions.push({
-        id: epochId,
-        episodeId: null,
+        id: episodeId ?? epochId,
+        episodeId,
         path: file.relPath,
         title: adr.title,
         context: adr.context,
@@ -619,6 +594,7 @@ function extractADRsFromContent(raw: string, relPath: string): RawADR[] {
       const contextMatch = /\*\*Contexto:\*\*\s*(.+)/.exec(block)?.[1]?.trim();
       const titleMatch = /\*\*Decisi[oó]n:\*\*\s*(.+)/.exec(block)?.[1]?.trim();
       const relatedMatch = /\*\*Archivos relacionados:\*\*\s*(.+)/.exec(block)?.[1];
+      const episodeId = extractEpisodeId(block);
 
       if (!titleMatch && !contextMatch) continue;
 
@@ -631,6 +607,7 @@ function extractADRsFromContent(raw: string, relPath: string): RawADR[] {
           ?.split(",")
           .map((f) => f.trim())
           .filter(Boolean) ?? [],
+        episodeId,
       });
     }
   }
@@ -700,6 +677,7 @@ function extractADRsFromContent(raw: string, relPath: string): RawADR[] {
       date: "",
       tags,
       relatedFiles: [...new Set(relatedFiles)],
+      episodeId: extractEpisodeId(sec.body),
     });
   }
 
@@ -764,5 +742,6 @@ function tryParseSingleAdrFile(raw: string, relPath: string): RawADR | null {
     date: "",
     tags: ["adr"],
     relatedFiles: [...new Set(relatedFiles)],
+    episodeId: extractEpisodeId(raw),
   };
 }
