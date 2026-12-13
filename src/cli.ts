@@ -4,7 +4,7 @@
  *
  * Uso:
  *   nexo-palace index [--provider litert|gemini|ollama|offline] [--model <modelo>] [--best-effort]
- *   nexo-palace query "<texto>" [--scope doc|code|test|taste|requirement|all] [--limit N]
+ *   nexo-palace query "<texto>" [--scope doc|code|test|taste|requirement|decision|all] [--limit N] [--sort relevance|recent] [--no-content]
  *   nexo-palace trace "<ruta o símbolo>" [--depth N]
  *   nexo-palace path "<desde>" "<hacia>" [--max-hops N]
  *   nexo-palace drift [--base <ref>] [--dry-run] [--strict]
@@ -19,7 +19,7 @@
  *
  * El mismo motor se expone como servidor MCP en `server.ts`.
  */
-import { closeDb, indexProvider, indexStats, openDb } from "./db.ts";
+import { closeDb, indexProvider, indexStats, openDb, projectRuntimeStatus } from "./db.ts";
 import { getConfig, initProject, loadEnv, OFFLINE_EMBEDDING_DIM } from "./config.ts";
 import {
   describeProvider,
@@ -28,7 +28,7 @@ import {
   type EmbeddingProvider,
 } from "./embedder.ts";
 import { detectDrift } from "./drift.ts";
-import { recordDecision } from "./episodes.ts";
+import { deleteMemories, pruneMemories, recordDecision } from "./episodes.ts";
 import { runMap } from "./map.ts";
 import { search } from "./query.ts";
 import { findPath, traceEntity } from "./trace.ts";
@@ -92,12 +92,15 @@ function usage(): void {
       "Comandos:",
       "  map | index [--provider <litert|gemini|ollama|offline>] [--model <modelo>] [--best-effort]",
       "                                                                       El Arquitecto cartografía el repositorio y teje el grafo",
-      "  query <texto> [--scope <scope>] [--limit <n>] [--path <prefijo>]    Consulta híbrida",
-      "  trace <entidad> [--depth <n>]                                      Traza el grafo de un archivo o símbolo",
+      "  query <texto> [--scope <scope>] [--limit <n>] [--path <prefijo>] [--sort relevance|recent] [--no-content]  Consulta híbrida",
+      "  trace <entidad> [--depth <n>]                                      Traza el grafo de un archivo o símbolo (depth=1 por defecto)",
       "  path <desde> <hacia> [--max-hops <n>]                              Camino más corto entre dos entidades",
       "  drift [--base <ref>] [--dry-run] [--strict]                         Detecta deriva entre código y requisitos",
       "  decide --context <texto> --decision <texto> [--tags a,b] [--files x,y]",
       "                                                                       Registra una decisión en la memoria",
+      "  delete [--id <id>] [--tag <tag>] [--tags a,b] [--path <prefijo>] [--files x,y] [--dry-run]",
+      "                                                                       Elimina memorias o decisiones selectivamente",
+      "  prune [--older-than <duración>] [--missing-files] [--dry-run]        Poda memorias antiguas o con archivos inexistentes",
       "  stats                                                               Estado del índice",
       "  serve                                                               Servidor MCP por stdio",
       "  init-agent | init-rules [--harness <lista|all>] [--no-scripts] [--no-hooks] [--mcp] [--dry-run]",
@@ -302,6 +305,8 @@ async function main(): Promise<number> {
         return 1;
       }
       const provider = queryProvider(db);
+      const includeContent = flags["no-content"] !== true && flags["include-content"] !== "false";
+      const sort = flags.sort === "recent" ? "recent" : "relevance";
       const results = await search(
         text,
         provider,
@@ -309,6 +314,8 @@ async function main(): Promise<number> {
           scope: typeof flags.scope === "string" ? flags.scope : "all",
           limit: typeof flags.limit === "string" ? Number(flags.limit) : 8,
           pathPrefix: typeof flags.path === "string" ? flags.path : undefined,
+          sort,
+          includeContent,
         },
         db,
       );
@@ -319,15 +326,15 @@ async function main(): Promise<number> {
       }
 
       for (const r of results) {
-        process.stdout.write(
-          [
-            "",
-            `=== ${r.path ?? r.nodeId} ${r.headerPath ? `[${r.headerPath}]` : ""}`,
-            `    tipo=${r.nodeType} score=${r.score} lexico=${r.lexicalRank ?? "-"} vector=${r.vectorRank ?? "-"}${r.literal ? " literal" : ""}${r.requirementIds.length > 0 ? ` requisitos=${r.requirementIds.join(",")}` : ""}`,
-            "",
-            r.content,
-          ].join("\n"),
-        );
+        const lines = [
+          "",
+          `=== ${r.path ?? r.nodeId} ${r.headerPath ? `[${r.headerPath}]` : ""}`,
+          `    tipo=${r.nodeType} score=${r.score} lexico=${r.lexicalRank ?? "-"} vector=${r.vectorRank ?? "-"}${r.literal ? " literal" : ""}${r.requirementIds.length > 0 ? ` requisitos=${r.requirementIds.join(",")}` : ""}`,
+        ];
+        if (includeContent && r.content) {
+          lines.push("", r.content);
+        }
+        process.stdout.write(lines.join("\n"));
       }
       process.stdout.write("\n");
       return 0;
@@ -339,7 +346,7 @@ async function main(): Promise<number> {
         process.stderr.write("Error: falta la entidad a trazar.\n");
         return 1;
       }
-      const trace = traceEntity(entity, typeof flags.depth === "string" ? Number(flags.depth) : 2, db);
+      const trace = traceEntity(entity, typeof flags.depth === "string" ? Number(flags.depth) : 1, db);
       process.stdout.write(`${JSON.stringify(trace, null, 2)}\n`);
       return 0;
     }
@@ -393,8 +400,46 @@ async function main(): Promise<number> {
       return 0;
     }
 
+    case "delete": {
+      const splitCsv = (val: string | boolean | undefined): string[] | undefined =>
+        typeof val === "string"
+          ? val
+              .split(",")
+              .map((v) => v.trim())
+              .filter(Boolean)
+          : undefined;
+      const result = deleteMemories(
+        {
+          id: typeof flags.id === "string" ? flags.id : undefined,
+          ids: splitCsv(flags.ids),
+          tag: typeof flags.tag === "string" ? flags.tag : undefined,
+          tags: splitCsv(flags.tags),
+          pathPrefix: typeof flags.path === "string" ? flags.path : undefined,
+          files: splitCsv(flags.files),
+          dryRun: flags["dry-run"] === true,
+        },
+        db,
+      );
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      return 0;
+    }
+
+    case "prune": {
+      const result = pruneMemories(
+        {
+          olderThan: typeof flags["older-than"] === "string" ? flags["older-than"] : undefined,
+          missingFiles: flags["missing-files"] === true,
+          dryRun: flags["dry-run"] === true,
+        },
+        db,
+      );
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      return 0;
+    }
+
     case "stats": {
-      process.stdout.write(`${JSON.stringify(indexStats(db), null, 2)}\n`);
+      const runtime = projectRuntimeStatus(getConfig().root);
+      process.stdout.write(`${JSON.stringify({ ...indexStats(db), ...runtime }, null, 2)}\n`);
       return 0;
     }
 

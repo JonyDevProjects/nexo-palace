@@ -74,3 +74,18 @@
 * **Decisión:** Se añadió attachStdioLifecycleHandlers en src/server.ts para manejar SIGINT, SIGTERM, SIGHUP, stdin end/close/error, stdout error, uncaughtException y unhandledRejection cerrando server.close() y SQLite de forma idempotente antes de hacer process.exit. Se añadió prueba de integración en src/test-mcp.ts para verificar exit 0 ante stdin EOF.
 * **Archivos relacionados:** src/server.ts, src/test-mcp.ts
 * **Episodio:** `decision:2026-12-04T11-54-00-539Z`
+### 2026-12-06 — bugfix, cli, dx, hooks, issue-5
+* **Contexto:** Issue #5: al instalar @ijonydev/nexo-palace con npm install -D, resolvePalaceCommand devolvía 'nxpl', lo que fallaba fuera de npm run (reglas de agentes, hooks y Git hooks).
+* **Decisión:** Se añadió resolveExternalPalaceCommand en src/agent-integration.ts (devuelve 'npx --no-install nxpl' cuando el paquete es dependencia local) y formatGitHookCommand para usar ./node_modules/.bin/nxpl con fallback a npx --no-install nxpl en Git hooks, manteniendo 'nxpl' en package.json scripts.
+* **Archivos relacionados:** src/agent-integration.ts, src/installer.ts, README.md, README.en.md, tests/unit/agent-integration.test.ts
+* **Episodio:** `decision:2026-12-06T11-45-34-190Z`
+### 2026-12-06 — feat, mcp, cli, episodes, issue-4
+* **Contexto:** Issue #4: necesidad de eliminar memorias/decisiones obsoletas por ID, etiqueta o ruta, y podar entradas antiguas o con archivos borrados sin destruir .nexo-palace/.
+* **Decisión:** Se implementaron deleteMemories y pruneMemories en src/episodes.ts (reutilizando deleteNode de src/db.ts y sincronizando la eliminación de bloques en decisionsFile), expuestos como memory_delete y memory_prune en src/server.ts y como subcomandos delete y prune en src/cli.ts.
+* **Archivos relacionados:** src/episodes.ts, src/server.ts, src/cli.ts, src/test-mcp.ts, tests/unit/episodes.test.ts
+* **Episodio:** `decision:2026-12-06T11-49-55-212Z`
+### 2026-12-06 — 4.8, tokens, ci, dedup, mcp
+* **Contexto:** Implementación de Sección 4.8 (eficiencia de tokens y calidad de respuestas) y P1 (CI/CD mínimo) para el próximo bump 0.4.0.
+* **Decisión:** Se extrajo el ID original de Episodio en parseAsDecisions (src/ingest-docs.ts) con limpieza de nodos decision duplicados y timestamp determinista; se enriqueció indexStats/memory_status con versión de package.json, estado Git, requisitos por estado y últimas 3 decisiones; se ajustó memory_trace a depth=1 por defecto acotando path-mention en documents; se expuso scope='decision', sort='recent'|'relevance' e includeContent=false en memory_query y CLI; se añadió guarda monotónica en recordDecision para evitar colisiones en el mismo milisegundo; se actualizaron las directivas de src/agent-integration.ts y session-start.cjs con matriz por intención y chuleta CLI; y se creó .github/workflows/ci.yml.
+* **Archivos relacionados:** src/ingest-docs.ts, src/db.ts, src/server.ts, src/trace.ts, src/query.ts, src/episodes.ts, src/cli.ts, src/agent-integration.ts, .github/workflows/ci.yml
+* **Episodio:** `decision:2026-12-06T12-08-17-922Z`

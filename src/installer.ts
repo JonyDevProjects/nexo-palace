@@ -693,7 +693,7 @@ export async function main(): Promise<void> {
       console.log(`  Aristas del grafo: ${code.edges}`);
       console.log(`  Vectores en memoria: ${stats.vectors} (dim ${stats.dim}, proveedor ${stats.provider})\n`);
     } else {
-      console.log("\nPuedes cartografiar tu proyecto en cualquier momento ejecutando:\n  \x1b[36mnxpl map\x1b[0m (o npx nexo-palace map)\n");
+      console.log("\nPuedes cartografiar tu proyecto en cualquier momento ejecutando:\n  \x1b[36mnpx --no-install nxpl map\x1b[0m (o \x1b[36mnxpl map\x1b[0m si se instaló globalmente)\n");
     }
 
     const shouldRegisterMcp = await confirmPrompt(
@@ -724,7 +724,7 @@ export async function main(): Promise<void> {
       }
       console.log("");
     } else {
-      console.log("\nPuedes configurarlo más adelante ejecutando:\n  \x1b[36mnxpl init-agent\x1b[0m\n");
+      console.log("\nPuedes configurarlo más adelante ejecutando:\n  \x1b[36mnpx --no-install nxpl init-agent\x1b[0m (o \x1b[36mnxpl init-agent\x1b[0m si es global)\n");
     }
   } catch (err) {
     // Si el usuario cancela (Ctrl+C) o hay error, no romper la instalación

@@ -347,4 +347,101 @@ describe("MCP server dynamic roots, map & drift safeguards", () => {
       process.chdir(prevCwd);
     }
   });
+
+  it("memory_status enriquece con versión, requisitos por estado y últimas 3 decisiones, y memory_query soporta sort y includeContent=false", async () => {
+    delete process.env.NEXO_PALACE_ROOT;
+    delete process.env.NEXO_PALACE_CONFIG;
+
+    const projectDir = makeTempDir("proj-48-");
+    mkdirSync(join(projectDir, "docs"), { recursive: true });
+    writeFileSync(
+      join(projectDir, "package.json"),
+      JSON.stringify({ name: "enriched-proj", version: "1.2.3" }, null, 2),
+      "utf8",
+    );
+    writeFileSync(
+      join(projectDir, "nexo-palace.config.json"),
+      JSON.stringify({ projectName: "enriched-proj", docs: ["docs"] }),
+      "utf8",
+    );
+    writeFileSync(
+      join(projectDir, "docs", "spec.md"),
+      "# Spec\n\n## RF-01: Estado activo\n\nDetalle.\n",
+      "utf8",
+    );
+
+    initProject({ root: projectDir });
+    const db = openDb();
+    upsertNode(db, {
+      id: "req:RF-01",
+      type: "requirement",
+      path: "docs/spec.md",
+      name: "RF-01",
+      status: "done",
+    });
+    upsertNode(db, {
+      id: "req:RF-02",
+      type: "requirement",
+      path: "docs/spec.md",
+      name: "RF-02",
+      status: "NEEDS_REVIEW",
+    });
+
+    const server = await startServer({ root: projectDir, connectTransport: false });
+    const client = new Client({ name: "test-48-client", version: "0.1.0" }, { capabilities: {} });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+    await client.callTool({ name: "memory_map", arguments: { provider: "offline" } });
+
+    for (let i = 1; i <= 4; i++) {
+      await client.callTool({
+        name: "memory_record_decision",
+        arguments: {
+          context: `Contexto ${i}`,
+          decision: `Decisión compacta número ${i}`,
+          tags: ["compact"],
+        },
+      });
+    }
+
+    const statusRes = await client.callTool({ name: "memory_status", arguments: {} });
+    const status = JSON.parse(
+      (statusRes.content as Array<{ type: string; text?: string }>)[0]?.text ?? "{}",
+    ) as {
+      version: string | null;
+      git: unknown;
+      requirementsByStatus: Record<string, number>;
+      recentDecisions: Array<{ id: string; title: string; date: string | null }>;
+    };
+
+    expect(status.version).toBe("1.2.3");
+    expect(status.git).toBeNull();
+    expect(status.requirementsByStatus).toBeDefined();
+    expect(status.recentDecisions).toHaveLength(3);
+    expect(status.recentDecisions[0].title).toContain("4");
+
+    const queryRes = await client.callTool({
+      name: "memory_query",
+      arguments: {
+        query: "Decisión compacta",
+        scope: "decision",
+        sort: "recent",
+        includeContent: false,
+        limit: 2,
+      },
+    });
+    const queryPayload = JSON.parse(
+      (queryRes.content as Array<{ type: string; text?: string }>)[0]?.text ?? "{}",
+    ) as {
+      results: Array<{ nodeType: string; content?: string; title?: string }>;
+    };
+    expect(queryPayload.results).toHaveLength(2);
+    expect(queryPayload.results[0].nodeType).toBe("decision");
+    expect(queryPayload.results[0].title).toContain("4");
+    expect(queryPayload.results[0].content).toBeUndefined();
+
+    await client.close();
+    await server.close();
+  });
 });
