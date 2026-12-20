@@ -246,25 +246,42 @@ function basename(path: string): string {
  * Directorios estándar donde se almacenan decisiones o convenciones.
  * Se comprueba su existencia real y se devuelven los que están presentes.
  */
-const DECISION_DIRS = [".commandcode/taste", "docs/adr", "docs/adrs", "docs/decisions"];
+const DECISION_DIRS = [
+  ".commandcode/taste",
+  ".cursor/rules",
+  "docs/adr",
+  "docs/adrs",
+  "docs/decisions",
+];
+
+const HARNESS_TASTE_FILES = [
+  "CLAUDE.md",
+  "GEMINI.md",
+  ".cursorrules",
+  ".github/copilot-instructions.md",
+];
 
 /**
- * Detecta directorios de decisiones/convencciones existentes en el repositorio
- * y devuelve solo los que contienen al menos un archivo Markdown.
+ * Detecta directorios de decisiones/convenciones y archivos de reglas multi-harness
+ * existentes en el repositorio.
  */
 function detectDecisionDirs(root: string): string[] {
-  return DECISION_DIRS.filter((dir) => {
+  const dirs = DECISION_DIRS.filter((dir) => {
     const abs = join(root, dir);
     if (!existsSync(abs)) return false;
     try {
-      const hasMarkdown = readdirSync(abs).some(
-        (f) => f.toLowerCase().endsWith(".md"),
-      );
-      return hasMarkdown;
+      const hasRules = readdirSync(abs).some((f) => {
+        const lower = f.toLowerCase();
+        return lower.endsWith(".md") || lower.endsWith(".mdc");
+      });
+      return hasRules;
     } catch {
       return false;
     }
   });
+
+  const files = HARNESS_TASTE_FILES.filter((file) => existsSync(join(root, file)));
+  return [...dirs, ...files];
 }
 
 /** Indica si `dir` apunta a la raíz del sistema de archivos (p. ej. `/` o `C:\`). */
