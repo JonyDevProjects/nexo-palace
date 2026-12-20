@@ -7,6 +7,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.5.0] - 2026-12-14
+
+### Added
+- **MCP Protocol Metadata & Single Source of Truth (P7 — Issue #7):**
+  - Added `src/version.ts` (`readPackageVersion`, `PACKAGE_VERSION`) resolving the package version dynamically from `package.json` relative to the module path (both `src/` and `dist/`), eliminating hardcoded version literals across `src/server.ts` and `src/agent-integration.ts`.
+  - Added unified MCP tool catalog (`src/tool-catalog.ts`) and pure `buildServerInstructions()` generator (`src/instructions.ts`) so `initialize.instructions` and `buildAgentProtocolMarkdown()` stay synchronized with the exact enabled tool surface (including `PALACE_TOOLS=phase1` filtering and CLI fallback instructions).
+  - Added `--version` / `-v` global CLI flag in `src/cli.ts` (documented in `--help` and taking priority over other flags).
+  - Added parity unit tests in `tests/unit/server-instructions.test.ts` and handshake assertions (`serverInfo.version` and `instructions` tool coverage) in `src/test-mcp.ts`.
+- **Multi-Harness Convention (`taste`) Auto-Discovery (`src/config.ts`, `src/ingest-docs.ts`):**
+  - Extended automatic `tasteDirs` discovery to recognize `.cursor/rules/*.mdc`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, and `.github/copilot-instructions.md` alongside `.commandcode/taste` and ADR directories.
+  - Updated `ingestDocuments()` to index `.mdc` and `.cursorrules` files and properly tag single-file `tasteDirs` entries with node type `taste`.
+- **Expanded Core Unit Test Suite (P2):**
+  - Added unit test suites in `tests/unit/extract-code.test.ts`, `tests/unit/ingest-docs.test.ts`, `tests/unit/drift.test.ts`, and multi-harness discovery coverage in `tests/unit/config.test.ts`.
+
+### Fixed
+- **MCP `serverInfo.version` & `instructions` Drift:** `initialize` now reports the live `package.json` version and documents all 9 registered tools (`memory_query`, `memory_status`, `memory_trace`, `memory_path`, `memory_record_decision`, `memory_delete`, `memory_prune`, `memory_map`, `memory_drift`), including usage criteria for `memory_path` vs `memory_trace` and explicit confirmation guidance for destructive tools.
+
+---
+
+## [0.4.0] - 2026-12-13
+
+### Added
+- **Episodic Memory Deletion & Pruning (Issue #4 — `src/episodes.ts`, `src/server.ts`, `src/cli.ts`):**
+  - Implemented `deleteMemories` and `pruneMemories` in `src/episodes.ts` (reusing `deleteNode` in `src/db.ts` and synchronizing removal of matching blocks in `decisionsFile`).
+  - Exposed **`memory_delete`** and **`memory_prune`** MCP tools in `src/server.ts` (with `dryRun` preview support) and `delete` / `prune` CLI subcommands in `src/cli.ts`.
+  - Added unit and MCP smoke test coverage in `tests/unit/episodes.test.ts` and `src/test-mcp.ts`.
+- **Token Efficiency & Query Quality Enhancements (`src/query.ts`, `src/db.ts`, `src/trace.ts`, `src/server.ts`, `src/cli.ts`):**
+  - Added `scope: "decision"`, `sort: "recent" | "relevance"`, and `includeContent: false` (`--no-content`, `--sort recent` in CLI) to `memory_query` for compact, low-token listings.
+  - Enriched `indexStats` / `memory_status` with `package.json` version, Git state, requirement counts by status, and the 3 most recent decisions.
+  - Added intent-based decision matrix and CLI fallback cheat sheet to `src/agent-integration.ts`, `AGENTS.md`, and `session-start.cjs`.
+- **CI Workflow & MCP Smoke Tests (P1 — `.github/workflows/ci.yml`):**
+  - Added MCP smoke tests (`npm test`) alongside `npm run typecheck`, `npm run test:unit`, and `npm pack --dry-run` in GitHub Actions CI.
+- **Technical Specification P7 (`docs/specs/P7-mcp-protocol-metadata.md`):**
+  - Published formal technical specification for MCP protocol metadata hygiene (Issue #7) and linked it from `docs/roadmap-next-steps.md`.
+
+### Changed
+- **Default Trace Depth & Noise Reduction (`src/trace.ts`, `src/server.ts`):** Adjusted `memory_trace` to `depth: 1` by default and scoped `path-mention` edges in documents to reduce irrelevant graph expansion.
+
+### Fixed
+- **Local `nxpl` Resolution in `devDependencies` (Issue #5 — `src/agent-integration.ts`, `src/installer.ts`):** Resolved `nxpl` via `npx --no-install` and local `node_modules/.bin` fallback so generated hooks, rules, and scripts work reliably without global installation.
+- **Decision Deduplication & Monotonic Timestamps (`src/ingest-docs.ts`, `src/episodes.ts`):** Extracted original episode IDs in `parseAsDecisions` to clean up duplicate `decision` nodes with deterministic timestamps, and added a monotonic guard in `recordDecision` to prevent same-millisecond ID collisions.
+
+---
+
+## [0.3.0] - 2026-12-04
+
+### Added
+- **Shell / Bash Code Extractor (P6 / Issue #1 — `src/extractors/bash-extractor.ts`):**
+  - Integrated `tree-sitter-bash` and implemented `BashExtractor` supporting `.sh`, `.bash`, and `.zsh` scripts in `DEFAULT_CONFIG.codeExtensions` and `createDefaultRegistry()`.
+  - Added extraction of shell functions, exported variables, `source`/`.` dependencies, and `@implements` requirement annotations.
+  - Added technical specification (`docs/specs/P6-bash-extractor.md`) and unit/polyglot tests (`tests/unit/bash-extractor.test.ts`, `tests/unit/polyglot-extractors.test.ts`).
+- **Documentation & Roadmap Updates (`README.md`, `README.en.md`, `docs/roadmap-next-steps.md`):**
+  - Documented installation modes, polyglot extractors, monorepo auto-discovery, and `memory_path` in both Spanish and English READMEs.
+  - Added roadmap sections 4.7 and 4.8 covering prompt smells and harness token efficiency.
+
+### Fixed
+- **MCP Zombie Stdio Lifecycle (Issue #3 — `src/server.ts`, `src/test-mcp.ts`):** Handled `stdin` EOF and process termination signals cleanly so `nexo-palace serve` exits with code `0` instead of leaving zombie processes behind.
+- **Deferred SQLite Initialization Until MCP `roots/list` Handshake (`src/server.ts`, `src/config.ts`):**
+  - Deferred `openDb()` and embedding provider initialization until the first tool call after `roots/list` resolves the active workspace.
+  - Added `isSystemRoot` and `isUnsafeWorkspaceRoot` guards in `src/config.ts` to prevent scanning or writing to `/` or unsafe system directories, returning controlled warnings/errors when launched from `cwd='/'`.
+  - Added unit and stdio MCP integration tests in `tests/unit/config.test.ts`, `tests/unit/mcp-server.test.ts`, and `src/test-mcp.ts`.
+
+---
+
 ## [0.2.0] - 2026-11-16
 
 ### Added
