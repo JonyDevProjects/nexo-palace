@@ -77,11 +77,25 @@ export async function ingestDocuments(
   const files: string[] = [];
   const root = projectRoot();
   const config = getConfig();
-  // Los directorios de taste se indexan además de los documentales: contienen
+  // Los directorios/ficheros de taste se indexan además de los documentales: contienen
   // convenciones y decisiones, que son conocimiento del proyecto.
-  for (const dir of [...config.docs, ...config.tasteDirs]) {
+  const isTasteFile = (file: string): boolean => {
+    const lower = file.toLowerCase();
+    return (
+      lower.endsWith(".md") ||
+      lower.endsWith(".mdc") ||
+      lower.endsWith("/.cursorrules") ||
+      lower.endsWith("\\.cursorrules") ||
+      lower === ".cursorrules"
+    );
+  };
+  for (const dir of config.docs) {
     const abs = join(root, dir);
     walkFiles(abs, isMarkdown, files);
+  }
+  for (const entry of config.tasteDirs) {
+    const abs = join(root, entry);
+    walkFiles(abs, isTasteFile, files);
   }
   files.sort();
 
@@ -103,7 +117,9 @@ export async function ingestDocuments(
       parsedFiles.push({
         absPath,
         relPath,
-        nodeType: config.tasteDirs.some((dir) => relPath.startsWith(`${dir}/`))
+        nodeType: config.tasteDirs.some(
+          (entry) => relPath === entry || relPath.startsWith(`${entry}/`),
+        )
           ? "taste"
           : "doc",
         raw,

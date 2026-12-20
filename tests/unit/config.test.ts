@@ -78,4 +78,30 @@ describe("auto-discovery de docs y codeDirs", () => {
     const cfg = initProject({ root: sysRoot });
     expect(cfg.codeDirs).toEqual([]);
   });
+
+  it("detecta automáticamente reglas multi-harness como tasteDirs", () => {
+    const dir = mkdtempSync(join(tmpdir(), "nxpl-taste-"));
+    try {
+      mkdirSync(join(dir, ".commandcode", "taste"), { recursive: true });
+      mkdirSync(join(dir, ".cursor", "rules"), { recursive: true });
+      mkdirSync(join(dir, ".github"), { recursive: true });
+
+      writeFileSync(join(dir, ".commandcode", "taste", "style.md"), "# Taste", "utf8");
+      writeFileSync(join(dir, ".cursor", "rules", "nexo.mdc"), "# Cursor", "utf8");
+      writeFileSync(join(dir, "CLAUDE.md"), "# Claude", "utf8");
+      writeFileSync(join(dir, "GEMINI.md"), "# Gemini", "utf8");
+      writeFileSync(join(dir, ".cursorrules"), "# Cursorrules", "utf8");
+      writeFileSync(join(dir, ".github", "copilot-instructions.md"), "# Copilot", "utf8");
+
+      const cfg = initProject({ root: dir });
+      expect(cfg.tasteDirs).toContain(".commandcode/taste");
+      expect(cfg.tasteDirs).toContain(".cursor/rules");
+      expect(cfg.tasteDirs).toContain("CLAUDE.md");
+      expect(cfg.tasteDirs).toContain("GEMINI.md");
+      expect(cfg.tasteDirs).toContain(".cursorrules");
+      expect(cfg.tasteDirs).toContain(".github/copilot-instructions.md");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
