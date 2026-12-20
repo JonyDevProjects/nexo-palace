@@ -29,6 +29,7 @@ import { initProject, resetConfig } from "./config.ts";
 import { extractCode } from "./extract-code.ts";
 import { ingestDocuments } from "./ingest-docs.ts";
 import { OfflineEmbeddingProvider } from "./embedder.ts";
+import { PACKAGE_VERSION } from "./version.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SERVER = join(HERE, "server.ts");
@@ -239,8 +240,20 @@ async function main(): Promise<void> {
 
     // --- Superficie por defecto: completa ------------------------------------
     const client = await connect();
+    const serverInfo = client.getServerVersion();
+    const instructions = client.getInstructions() ?? "";
+    check(
+      "serverInfo.version coincide con package.json",
+      serverInfo?.version === PACKAGE_VERSION,
+      `${serverInfo?.version ?? "undefined"} === ${PACKAGE_VERSION}`,
+    );
     const tools = await client.listTools();
     const names = tools.tools.map((t) => t.name).sort();
+    check(
+      "instructions menciona todas las herramientas expuestas por tools/list",
+      names.every((n) => instructions.includes(n)),
+      names.join(", "),
+    );
     check(
       "la superficie por defecto incluye las nueve herramientas",
       [

@@ -9,26 +9,14 @@
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { TOOL_DOCS } from "./tool-catalog.ts";
+import { PACKAGE_VERSION } from "./version.ts";
 import {
   isCommandAvailable,
   isSelfHostingRepo,
   readJsonFileSecure,
   resolveMcpServerConfig,
 } from "./installer.ts";
-
-const HERE = dirname(fileURLToPath(import.meta.url));
-
-/** Lee la versión del paquete desde `package.json` (funciona tanto en `src/` como en `dist/`). */
-function readPackageVersion(): string {
-  try {
-    const pkg = readJsonFileSecure(join(HERE, "..", "package.json")) as { version?: string };
-    if (pkg.version?.trim()) return pkg.version.trim();
-  } catch {
-    /* fallback */
-  }
-  return "0.2.0";
-}
 
 export const HARNESS_IDS = ["antigravity", "cursor", "claude", "copilot"] as const;
 export type HarnessId = (typeof HARNESS_IDS)[number];
@@ -165,6 +153,9 @@ export function detectHarnesses(projectRoot: string): HarnessId[] {
 
 /** Genera la directiva de protocolo de memoria activa de Nexo-Palace. */
 export function buildAgentProtocolMarkdown(projectName: string, palaceCommand = "nxpl"): string {
+  const explorationDocs = TOOL_DOCS.filter((d) => d.phase === 1 || d.phase === 2);
+  const lifecycleDocs = TOOL_DOCS.filter((d) => d.phase === 3);
+
   return [
     `# Memoria Activa del Proyecto (${projectName}) — Nexo-Palace`,
     "",
@@ -172,17 +163,12 @@ export function buildAgentProtocolMarkdown(projectName: string, palaceCommand = 
     "Para reducir tokens, evitar lecturas innecesarias y mantener la trazabilidad, sigue esta matriz por intención:",
     "",
     "## 1. Matriz de Decisión por Intención",
-    "- **Estado y salud operativa:** usa `memory_status({})` + `memory_drift({ dryRun: true })` (y verificación en vivo como `git log`, `npm test` o `typecheck` si hace falta). NO invoques `memory_trace` para preguntas de estado general.",
-    "- **Búsqueda documental o de decisiones:** usa `memory_query({ query, scope: \"doc\", limit: 3 })` (o `scope: \"decision\"`, `sort: \"recent\"`, `includeContent: false` para listados compactos) antes de leer archivos a ciegas o usar `find`/`grep`.",
-    "- **Exploración de código y dependencias:** usa `memory_trace({ entity, depth: 1 })` acotado exclusivamente a archivos de código/tests/docs Markdown o símbolos concretos (no JSON como `package.json`).",
+    ...explorationDocs.map((d) => `- **${d.intent}:** ${d.guidance}`),
     `- **Respaldo CLI (si \`memory_*\` no está en tus herramientas MCP activas):** no fuerces la llamada MCP; usa \`${palaceCommand} stats\`, \`${palaceCommand} drift --dry-run\`, \`${palaceCommand} query "<texto>" --scope doc --limit 3 [--no-content] [--sort recent]\` o \`${palaceCommand} trace "<entidad>" --depth 1\`.`,
     "",
-    "## 2. Registro de Decisiones",
-    "- Cuando adoptes un patrón arquitectónico, elijas una biblioteca, cambies un contrato o resuelvas un bug no trivial, invoca `memory_record_decision({ context, decision, tags?, relatedFiles? })`.",
-    "",
-    "## 3. Sincronización y Cierre",
-    `- Tras completar cambios en código o documentación, ejecuta \`memory_map({})\` (o \`${palaceCommand} map\`) para mantener sincronizados el grafo AST y los embeddings.`,
-    `- Antes de cerrar la tarea, ejecuta \`memory_drift({ dryRun: true })\` (o \`${palaceCommand} drift --dry-run\`) para comprobar si algún requisito vinculado requiere revisión.`,
+    "## 2. Registro, Sincronización y Cierre",
+    ...lifecycleDocs.map((d) => `- **${d.intent}:** ${d.guidance}`),
+    `- **Respaldo CLI:** \`${palaceCommand} map\` y \`${palaceCommand} drift --dry-run\`.`,
     "",
   ].join("\n");
 }
@@ -457,7 +443,7 @@ export function initAgentIntegration(
   const projectName = inferProjectName(projectRoot);
   const palaceCommand = resolveExternalPalaceCommand(projectRoot);
   const mcpServerConfig = resolveMcpServerConfig(projectRoot);
-  const packageVersion = readPackageVersion();
+  const packageVersion = PACKAGE_VERSION;
   const harnesses =
     options.harnesses && options.harnesses.length > 0
       ? [...new Set(options.harnesses)]
