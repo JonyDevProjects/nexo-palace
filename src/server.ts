@@ -35,20 +35,15 @@ import { deleteMemories, pruneMemories, recordDecision } from "./episodes.ts";
 import { runMap } from "./map.ts";
 import { search } from "./query.ts";
 import { findPath, traceEntity } from "./trace.ts";
+import { buildServerInstructions } from "./instructions.ts";
+import { PHASE1_TOOL_NAMES, PHASE23_TOOL_NAMES } from "./tool-catalog.ts";
+import { PACKAGE_VERSION } from "./version.ts";
 
 /** Herramientas de la Fase 1 (búsqueda híbrida y estado del índice). */
-const PHASE1_TOOLS = ["memory_query", "memory_status"] as const;
+const PHASE1_TOOLS = PHASE1_TOOL_NAMES;
 
 /** Herramientas de las Fases 2 y 3 (grafo de trazabilidad, caminos, decisiones, mapeo y deriva). */
-const PHASE23_TOOLS = [
-  "memory_trace",
-  "memory_path",
-  "memory_record_decision",
-  "memory_delete",
-  "memory_prune",
-  "memory_map",
-  "memory_drift",
-] as const;
+const PHASE23_TOOLS = PHASE23_TOOL_NAMES;
 
 /**
  * Lee la configuración de herramientas desde el entorno.
@@ -249,15 +244,10 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
     : `del proyecto ${ctx.config.projectName}`;
 
   const server = new McpServer(
-    { name: "nexo-palace", version: "0.2.0" },
+    { name: "nexo-palace", version: PACKAGE_VERSION },
     {
       capabilities: { tools: {} },
-      instructions:
-        `Memoria activa ${projectLabel}. MATRIZ DE DECISIÓN POR INTENCIÓN:\n` +
-        "1. Estado / salud operativa: usa `memory_status` + `memory_drift` (+ `git log`/`npm test`/`typecheck` si hace falta estado en vivo). NO uses `memory_trace` para preguntas de estado general.\n" +
-        "2. Búsqueda documental o de decisiones: usa `memory_query({ query, scope: 'doc' | 'decision', limit: 3, includeContent?: false })` antes de leer archivos a ciegas o usar `find`/`grep`.\n" +
-        "3. Exploración de código: usa `memory_trace({ entity, depth: 1 })` solo sobre archivos de código/tests/docs Markdown o símbolos concretos (no JSON como `package.json`).\n" +
-        "4. Registro y cierre: usa `memory_record_decision` al resolver bugs/arquitectura, `memory_map` tras editar archivos y `memory_drift` antes de cerrar.",
+      instructions: buildServerInstructions(enabled, projectLabel),
     },
   );
 

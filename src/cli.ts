@@ -34,6 +34,7 @@ import { search } from "./query.ts";
 import { findPath, traceEntity } from "./trace.ts";
 import { startServer } from "./server.ts";
 import { ProgressBar } from "./tui.ts";
+import { PACKAGE_VERSION } from "./version.ts";
 
 /** Opciones analizadas de la línea de comandos. */
 interface CliOptions {
@@ -110,6 +111,7 @@ function usage(): void {
       "Opciones globales:",
       "  --root <dir>      Raíz del proyecto a indexar",
       "  --config <file>   Fichero nexo-palace.config.json explícito",
+      "  --version, -v     Muestra la versión del paquete",
       "",
     ].join("\n"),
   );
@@ -148,6 +150,10 @@ async function parseHarnessFlag(
 
 /** Ejecuta el comando solicitado. */
 async function main(): Promise<number> {
+  if (process.argv.includes("--version") || process.argv.includes("-v")) {
+    process.stdout.write(`${PACKAGE_VERSION}\n`);
+    return 0;
+  }
   const { positional, flags } = parseArgs(process.argv.slice(2));
   const command = positional[0];
   const explicitRoot = typeof flags.root === "string" ? flags.root : undefined;
