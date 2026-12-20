@@ -89,3 +89,18 @@
 * **Decisión:** Se extrajo el ID original de Episodio en parseAsDecisions (src/ingest-docs.ts) con limpieza de nodos decision duplicados y timestamp determinista; se enriqueció indexStats/memory_status con versión de package.json, estado Git, requisitos por estado y últimas 3 decisiones; se ajustó memory_trace a depth=1 por defecto acotando path-mention en documents; se expuso scope='decision', sort='recent'|'relevance' e includeContent=false en memory_query y CLI; se añadió guarda monotónica en recordDecision para evitar colisiones en el mismo milisegundo; se actualizaron las directivas de src/agent-integration.ts y session-start.cjs con matriz por intención y chuleta CLI; y se creó .github/workflows/ci.yml.
 * **Archivos relacionados:** src/ingest-docs.ts, src/db.ts, src/server.ts, src/trace.ts, src/query.ts, src/episodes.ts, src/cli.ts, src/agent-integration.ts, .github/workflows/ci.yml
 * **Episodio:** `decision:2026-12-06T12-08-17-922Z`
+### 2026-12-20 — p7, mcp, version, instructions, issue-7
+* **Contexto:** P7 (Issue #7): serverInfo.version hardcodeada, instructions desalineadas con las 9 tools registradas, CLI sin --version y readPackageVersion duplicado con literal '0.2.0' en src/agent-integration.ts.
+* **Decisión:** Se centralizó la versión en src/version.ts (createRequire(import.meta.url) con fallback '0.0.0-unknown') y el catálogo de herramientas en src/tool-catalog.ts + src/instructions.ts, alimentando tanto src/server.ts como buildAgentProtocolMarkdown() en src/agent-integration.ts (eliminando el duplicado '0.2.0'). Se añadió --version/-v prioritario en src/cli.ts y tests de paridad en tests/unit/server-instructions.test.ts y src/test-mcp.ts.
+* **Archivos relacionados:** src/version.ts, src/tool-catalog.ts, src/instructions.ts, src/server.ts, src/cli.ts, src/agent-integration.ts, src/test-mcp.ts, tests/unit/server-instructions.test.ts
+* **Episodio:** `decision:2026-12-20T23-09-13-968Z`
+### 2026-12-20 — taste, multi-harness, ingest, bugfix
+* **Contexto:** Detección multi-harness de convenciones (taste) en v0.5.0: ingestDocuments() filtraba solo .md (ignorando .mdc y .cursorrules) y clasificaba ficheros sueltos de tasteDirs como 'doc' en vez de 'taste' por comprobar startsWith(dir + '/').
+* **Decisión:** Se amplió tasteDirs en src/config.ts (.cursor/rules, CLAUDE.md, GEMINI.md, .cursorrules, .github/copilot-instructions.md) y se actualizó src/ingest-docs.ts para admitir .mdc y .cursorrules y etiquetar coincidencias exactas de ruta (relPath === entry || relPath.startsWith(entry + '/')) con tipo 'taste'. Cubierto con tests en tests/unit/config.test.ts y tests/unit/ingest-docs.test.ts.
+* **Archivos relacionados:** src/config.ts, src/ingest-docs.ts, tests/unit/config.test.ts, tests/unit/ingest-docs.test.ts
+* **Episodio:** `decision:2026-12-20T23-09-14-249Z`
+### 2026-12-20 — audit, p2, cli, tech-debt
+* **Contexto:** Hallazgos de auditoría v0.5.0 para el siguiente ciclo de mantenimiento.
+* **Decisión:** Se documentan tres mejoras no bloqueantes: (1) tests/unit/drift.test.ts ejecuta detectDrift() contra el git diff real del repo en vez de fixtures aislados; (2) la salida CLI 'query --scope decision --no-content' omite título/fecha del episodio (a diferencia de recentDecisions en stats); (3) revisar los 4 requisitos en estado 'unlinked' y los 17 en 'draft' reportados por memory_status.
+* **Archivos relacionados:** tests/unit/drift.test.ts, src/cli.ts, docs/decisions.md
+* **Episodio:** `decision:2026-12-20T23-09-14-509Z`
