@@ -196,4 +196,34 @@ describe("episodes: deleteMemories & pruneMemories", () => {
       .all() as Array<{ id: string }>;
     expect(rebuiltNodes.map((n) => n.id)).toEqual([recorded.id]);
   });
+
+  it("recordDecision persiste kind y source (por defecto mcp-agent) y etiqueta hallazgos en Markdown", async () => {
+    const dir = setupWorkspace();
+    const db = openDb(join(dir, ".nexo-palace", "memory.sqlite"));
+    const provider = new OfflineEmbeddingProvider();
+    ensureVecTable(db, provider.dim, provider.name);
+
+    const finding = await recordDecision(
+      {
+        context: "Error intermitente de resolución en CI",
+        decision: "La causa raíz es falta de extensión .ts en imports relativos",
+        kind: "finding",
+        tags: ["ci", "esm"],
+      },
+      db,
+      provider,
+    );
+
+    expect(finding.kind).toBe("finding");
+    expect(finding.source).toBe("mcp-agent");
+
+    const epRow = db
+      .prepare("SELECT source FROM episodes WHERE id = ?")
+      .get(finding.id) as { source: string };
+    expect(epRow.source).toBe("mcp-agent");
+
+    const md = readFileSync(join(dir, "docs", "decisions.md"), "utf8");
+    expect(md).toContain("* **Tipo:** `finding`");
+    expect(md).toContain("* **Hallazgo:** La causa raíz");
+  });
 });

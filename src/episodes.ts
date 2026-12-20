@@ -18,22 +18,39 @@ import { getConfig, projectRoot } from "./config.ts";
 import { type Db, deleteNode, insertVector, openDb, replaceChunks, upsertEdge, upsertNode } from "./db.ts";
 import { type EmbeddingProvider, createEmbeddingProvider } from "./embedder.ts";
 
-/** Entrada de una decisión. */
+/** Tipos de episodio soportados por la memoria persistente. */
+export const EPISODE_KINDS = ["decision", "finding", "workaround", "convention"] as const;
+export type EpisodeKind = (typeof EPISODE_KINDS)[number];
+
+const KIND_LABELS: Record<EpisodeKind, string> = {
+  decision: "Decisión",
+  finding: "Hallazgo",
+  workaround: "Workaround",
+  convention: "Convención",
+};
+
+/** Entrada de una decisión o hallazgo. */
 export interface DecisionInput {
-  /** Situación que originó la decisión. */
+  /** Situación que originó la decisión o el hallazgo. */
   context: string;
-  /** Decisión tomada y su motivo. */
+  /** Decisión tomada, causa raíz, workaround o convención acordada. */
   decision: string;
+  /** Clasificación del episodio (`decision` por defecto). */
+  kind?: EpisodeKind;
+  /** Origen del registro (`mcp-agent` por defecto). */
+  source?: string;
   /** Etiquetas para la recuperación posterior. */
   tags?: string[];
   /** Archivos o requisitos relacionados. */
   relatedFiles?: string[];
 }
 
-/** Decisión registrada. */
+/** Decisión o hallazgo registrado. */
 export interface RecordedDecision {
   id: string;
   createdAt: string;
+  kind: EpisodeKind;
+  source: string;
   context: string;
   decision: string;
   tags: string[];
@@ -69,11 +86,14 @@ export async function recordDecision(
   }
   const tags = input.tags ?? [];
   const relatedFiles = input.relatedFiles ?? [];
+  const kind: EpisodeKind = input.kind ?? "decision";
+  const source = input.source?.trim() || "mcp-agent";
+  const label = KIND_LABELS[kind];
 
   db.prepare(
     `INSERT INTO episodes (id, created_at, context, decision, tags, source)
      VALUES (?, ?, ?, ?, ?, ?)`,
-  ).run(id, createdAt, input.context, input.decision, tags.join(","), "egm-resolve");
+  ).run(id, createdAt, input.context, input.decision, tags.join(","), source);
 
   upsertNode(db, {
     id,
@@ -82,7 +102,7 @@ export async function recordDecision(
     name: input.decision.slice(0, 80),
     status: "accepted",
     title: input.decision.slice(0, 120),
-    meta: { context: input.context, tags, relatedFiles },
+    meta: { context: input.context, kind, source, tags, relatedFiles },
     updatedAt: createdAt,
   });
 
@@ -103,11 +123,11 @@ export async function recordDecision(
 
   // Fragmento indexable + vector.
   const content = [
-    `## Decisión ${createdAt.slice(0, 10)} — ${tags.join(", ") || "general"}`,
+    `## ${label} ${createdAt.slice(0, 10)} — ${tags.join(", ") || "general"}`,
     "",
     `**Contexto:** ${input.context}`,
     "",
-    `**Decisión:** ${input.decision}`,
+    `**${label}:** ${input.decision}`,
     relatedFiles.length > 0 ? `\n**Archivos relacionados:** ${relatedFiles.join(", ")}` : "",
   ]
     .filter(Boolean)
@@ -120,7 +140,7 @@ export async function recordDecision(
       nodeId: id,
       seq: 0,
       content,
-      headerPath: "Decisión registrada",
+      headerPath: `${label} registrada`,
     },
   ]);
 
@@ -129,11 +149,13 @@ export async function recordDecision(
   if (vector) insertVector(db, chunkId, vector);
 
   // Constancia en el repositorio.
-  const tasteFile = writeTasteDecision(input, createdAt, id, tags, relatedFiles);
+  const tasteFile = writeTasteDecision(input, createdAt, id, kind, tags, relatedFiles);
 
   return {
     id,
     createdAt,
+    kind,
+    source,
     context: input.context,
     decision: input.decision,
     tags,
@@ -142,15 +164,17 @@ export async function recordDecision(
   };
 }
 
-/** Escribe la decisión en `.commandcode/taste/decisions.md`. */
+/** Escribe la decisión en el fichero de decisiones configurado. */
 function writeTasteDecision(
   input: DecisionInput,
   createdAt: string,
   id: string,
+  kind: EpisodeKind,
   tags: string[],
   relatedFiles: string[],
 ): string {
   const relPath = getConfig().decisionsFile;
+  const label = KIND_LABELS[kind];
   try {
     mkdirSync(dirname(join(projectRoot(), relPath)), { recursive: true });
     const header = existsHeader() ? "" : HEADER;
@@ -158,8 +182,9 @@ function writeTasteDecision(
       header,
       `### ${createdAt.slice(0, 10)} — ${tags.join(", ") || "general"}`,
       "",
+      kind !== "decision" ? `* **Tipo:** \`${kind}\`` : "",
       `* **Contexto:** ${input.context}`,
-      `* **Decisión:** ${input.decision}`,
+      `* **${label}:** ${input.decision}`,
       relatedFiles.length > 0 ? `* **Archivos relacionados:** ${relatedFiles.join(", ")}` : "",
       `* **Episodio:** \`${id}\``,
       "",

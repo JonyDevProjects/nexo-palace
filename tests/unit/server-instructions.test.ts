@@ -57,6 +57,8 @@ describe("server-instructions y catálogo de herramientas", () => {
     expect(a).toContain("memory_trace");
     expect(a).toContain("confirmación explícita");
     expect(a).toContain("npx --yes @ijonydev/nexo-palace");
+    expect(a).toContain("CHECKLIST DE CIERRE");
+    expect(a).toContain("sync-session");
   });
 
   it("buildAgentProtocolMarkdown incluye todas las herramientas del catálogo", () => {
@@ -64,5 +66,7 @@ describe("server-instructions y catálogo de herramientas", () => {
     for (const name of ALL_TOOL_NAMES) {
       expect(md).toContain(name);
     }
+    expect(md).toContain("Pre-Response Gate");
+    expect(md).toContain("sync-session");
   });
 });

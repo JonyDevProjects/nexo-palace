@@ -1,7 +1,7 @@
 # Roadmap y Próximos Pasos — Nexo-Palace
 
-**Estado actual:** `@ijonydev/nexo-palace@0.2.0` (publicado en NPM)  
-**Última actualización:** 16 de Noviembre de 2026
+**Estado actual:** `@ijonydev/nexo-palace@0.5.0` (publicado en NPM)  
+**Última actualización:** 21 de Diciembre de 2026
 
 Este documento consolida todo lo pendiente recogido en [session-audit-2025-11-13.md](./session-audit-2025-11-13.md) y [README.md](../README.md), junto con la estrategia detallada para evolucionar la detección de requisitos y convenciones (`taste`) en la versión **`v0.2.0`**.
 
@@ -19,21 +19,23 @@ Este documento consolida todo lo pendiente recogido en [session-audit-2025-11-13
 
 ## 2. Pendientes técnicos e infraestructura (Corto plazo — `v0.1.x`)
 
-### P1 — CI/CD mínimo (GitHub Actions)
-- Añadir workflow en `.github/workflows/ci.yml` que ejecute en cada push/PR:
+### P1 — CI/CD mínimo (GitHub Actions) (Completado)
+- [x] Workflow en [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) ejecutando en `push`/`pull_request` (`main`, `develop`):
   - `npm run typecheck`
   - `npm run test:unit`
-  - `npm pack --dry-run` (para validar que el empaquetado NPM no se rompe).
+  - `npm test`
+  - `npm pack --dry-run`
 
-### P2 — Expandir la suite de pruebas
-- Añadir tests unitarios y de integración para los módulos núcleo que aún dependen de smoke tests manuales:
-  - `src/query.ts` (fusión RRF: BM25 + literal + vectorial).
-  - `src/ingest-docs.ts` (resolución de estado desde tablas vs frontmatter).
-  - `src/extract-code.ts` (resolución de imports, alias `@/` y aristas `tests`).
-  - `src/trace.ts` y `src/drift.ts`.
+### P2 — Expandir la suite de pruebas (Completado)
+- [x] Tests unitarios y de integración para los módulos núcleo:
+  - `src/query.ts` (`tests/unit/query.test.ts`).
+  - `src/ingest-docs.ts` (`tests/unit/ingest-docs.test.ts`).
+  - `src/extract-code.ts` (`tests/unit/extract-code.test.ts`).
+  - `src/trace.ts` (`tests/unit/trace.test.ts`).
+  - `src/drift.ts` (`tests/unit/drift.test.ts`, aislado con fixtures en memoria y `paths` explícitos).
 
-### P3 — Documentación bilingüe (Inglés / Español)
-- Traducir o mantener versión en inglés del `README.md` (`README.en.md` o README principal en inglés + `README.es.md`) y añadir una guía de contribución (`CONTRIBUTING.md`) para adopción externa.
+### P3 — Documentación bilingüe (Inglés / Español) (Completado)
+- [x] Versión en inglés [`README.en.md`](../README.en.md) y guía de contribución [`CONTRIBUTING.md`](../CONTRIBUTING.md).
 
 ### P4 — Limpieza y tipado del esquema SQLite (Completado)
 - [x] Depurado `src/schema.sql`: eliminadas relaciones fantasma (`derived_from`, `deprecated_by`) e incorporado `symbol` como tipo de nodo oficial.
@@ -85,11 +87,10 @@ Este documento consolida todo lo pendiente recogido en [session-audit-2025-11-13
 
 ---
 
-### P7 — Higiene del protocolo MCP: `serverInfo.version` e `instructions` autogeneradas (Issue #7)
-- Especificación técnica formal en [`docs/specs/P7-mcp-protocol-metadata.md`](./specs/P7-mcp-protocol-metadata.md).
-- **Problema:** el handshake MCP declara una versión literal (`0.2.0`) desalineada con `package.json` (`0.3.0`), y el campo `instructions` documenta solo 5 de las 7 herramientas registradas (`memory_status` y `memory_path` quedan ausentes; `memory_delete`/`memory_prune` también tras el merge de `feat/memory-delete-prune`). El CLI no expone `--version` y descarta el flag en silencio.
-- **Solución:** `src/version.ts` como fuente única de verdad de la versión, catálogo único de herramientas (`src/tool-catalog.ts`) del que se generan tanto `instructions` como el protocolo multi-harness (`buildAgentProtocolMarkdown()`), y flag `--version`/`-v` en el CLI.
-- **Criterio de cierre:** test de paridad tools↔instructions (ambas direcciones) y de consistencia de versión, ejecutándose en CI, que bloquee la reaparición de la deriva.
+### P7 — Higiene del protocolo MCP: `serverInfo.version` e `instructions` autogeneradas (Issue #7) (Completado)
+- [x] Especificación técnica formal en [`docs/specs/P7-mcp-protocol-metadata.md`](./specs/P7-mcp-protocol-metadata.md).
+- [x] `src/version.ts` como fuente única de verdad de la versión (`PACKAGE_VERSION`), catálogo único de herramientas (`src/tool-catalog.ts`) del que se generan tanto `instructions` (`src/instructions.ts`) como el protocolo multi-harness (`buildAgentProtocolMarkdown()`), y flag `--version`/`-v` en el CLI.
+- [x] Tests de paridad tools↔instructions y consistencia de versión en `tests/unit/server-instructions.test.ts` y `src/test-mcp.ts` (ejecutándose en CI).
 
 ---
 

@@ -19,7 +19,7 @@
  *
  * El mismo motor se expone como servidor MCP en `server.ts`.
  */
-import { closeDb, indexProvider, indexStats, openDb, projectRuntimeStatus } from "./db.ts";
+import { closeDb, computeIndexStaleness, indexProvider, indexStats, openDb, projectRuntimeStatus } from "./db.ts";
 import { getConfig, initProject, loadEnv, OFFLINE_EMBEDDING_DIM } from "./config.ts";
 import {
   describeProvider,
@@ -28,7 +28,7 @@ import {
   type EmbeddingProvider,
 } from "./embedder.ts";
 import { detectDrift } from "./drift.ts";
-import { deleteMemories, pruneMemories, recordDecision } from "./episodes.ts";
+import { deleteMemories, EPISODE_KINDS, type EpisodeKind, pruneMemories, recordDecision } from "./episodes.ts";
 import { runMap } from "./map.ts";
 import { search } from "./query.ts";
 import { findPath, traceEntity } from "./trace.ts";
@@ -97,8 +97,9 @@ function usage(): void {
       "  trace <entidad> [--depth <n>]                                      Traza el grafo de un archivo o símbolo (depth=1 por defecto)",
       "  path <desde> <hacia> [--max-hops <n>]                              Camino más corto entre dos entidades",
       "  drift [--base <ref>] [--dry-run] [--strict]                         Detecta deriva entre código y requisitos",
-      "  decide --context <texto> --decision <texto> [--tags a,b] [--files x,y]",
-      "                                                                       Registra una decisión en la memoria",
+      "  decide --context <texto> --decision <texto> [--kind decision|finding|workaround|convention] [--tags a,b] [--files x,y]",
+      "                                                                       Registra una decisión o hallazgo en la memoria",
+      "  sync-session [--force]                                               Sincroniza el índice si está desactualizado y reporta estado/decisiones/deriva",
       "  delete [--id <id>] [--tag <tag>] [--tags a,b] [--path <prefijo>] [--files x,y] [--dry-run]",
       "                                                                       Elimina memorias o decisiones selectivamente",
       "  prune [--older-than <duración>] [--missing-files] [--dry-run]        Poda memorias antiguas o con archivos inexistentes",
@@ -332,11 +333,15 @@ async function main(): Promise<number> {
       }
 
       for (const r of results) {
+        const dateStr = r.updatedAt ? r.updatedAt.slice(0, 10) : "";
         const lines = [
           "",
           `=== ${r.path ?? r.nodeId} ${r.headerPath ? `[${r.headerPath}]` : ""}`,
-          `    tipo=${r.nodeType} score=${r.score} lexico=${r.lexicalRank ?? "-"} vector=${r.vectorRank ?? "-"}${r.literal ? " literal" : ""}${r.requirementIds.length > 0 ? ` requisitos=${r.requirementIds.join(",")}` : ""}`,
+          `    tipo=${r.nodeType} score=${r.score} lexico=${r.lexicalRank ?? "-"} vector=${r.vectorRank ?? "-"}${dateStr ? ` fecha=${dateStr}` : ""}${r.literal ? " literal" : ""}${r.requirementIds.length > 0 ? ` requisitos=${r.requirementIds.join(",")}` : ""}`,
         ];
+        if (!includeContent && r.title) {
+          lines.push(`    titulo=${r.title}`);
+        }
         if (includeContent && r.content) {
           lines.push("", r.content);
         }
@@ -400,9 +405,57 @@ async function main(): Promise<number> {
           ? flags.files.split(",").map((f) => f.trim()).filter(Boolean)
           : [];
 
+      const rawKind = typeof flags.kind === "string" ? flags.kind.trim().toLowerCase() : "decision";
+      if (!EPISODE_KINDS.includes(rawKind as EpisodeKind)) {
+        process.stderr.write(
+          `Error: --kind inválido '${rawKind}'. Opciones válidas: ${EPISODE_KINDS.join(", ")}.\n`,
+        );
+        return 1;
+      }
+      const kind = rawKind as EpisodeKind;
+      const source = typeof flags.source === "string" ? flags.source : "cli";
+
       const provider = queryProvider(db);
-      const episode = await recordDecision({ context, decision, tags, relatedFiles }, db, provider);
+      const episode = await recordDecision(
+        { context, decision, kind, source, tags, relatedFiles },
+        db,
+        provider,
+      );
       process.stdout.write(`${JSON.stringify(episode, null, 2)}\n`);
+      return 0;
+    }
+
+    case "sync-session": {
+      const root = getConfig().root;
+      const beforeStats = indexStats(db);
+      const staleness = computeIndexStaleness(root, beforeStats.indexedAt);
+      const shouldMap = flags.force === true || staleness.isStale;
+      let mapped = false;
+      let mapSkipped = false;
+
+      if (shouldMap) {
+        const res = await runMap({ db, bestEffort: true });
+        mapped = !res.skipped;
+        mapSkipped = res.skipped;
+      }
+
+      const afterStats = mapped ? indexStats(db) : beforeStats;
+      const drift = detectDrift({ mark: false }, db);
+      process.stdout.write(
+        `${JSON.stringify(
+          {
+            projectRoot: root,
+            stalenessBefore: staleness,
+            mapped,
+            mapSkipped,
+            recentDecisions: afterStats.recentDecisions,
+            driftEvents: drift.events.length,
+            indexedAt: afterStats.indexedAt,
+          },
+          null,
+          2,
+        )}\n`,
+      );
       return 0;
     }
 

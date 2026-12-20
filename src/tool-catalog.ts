@@ -46,9 +46,9 @@ export const TOOL_DOCS: readonly ToolDoc[] = [
   },
   {
     name: "memory_record_decision",
-    intent: "Registro de decisiones",
+    intent: "Registro proactivo de decisiones y hallazgos",
     guidance:
-      "Usa `memory_record_decision` al adoptar un patrón arquitectónico, elegir una biblioteca, cambiar un contrato público o resolver un bug complejo.",
+      "Usa `memory_record_decision` (con `kind`: `decision` | `finding` | `workaround` | `convention`) al adoptar un patrón, elegir una biblioteca, cambiar un contrato, resolver un bug complejo o descubrir causas raíz, workarounds o restricciones no obvias — incluso en sesiones de solo lectura. No registres consultas triviales sin hallazgo nuevo.",
     phase: 3,
   },
   {
@@ -69,7 +69,7 @@ export const TOOL_DOCS: readonly ToolDoc[] = [
     name: "memory_map",
     intent: "Sincronización del índice",
     guidance:
-      "Usa `memory_map` tras editar código o documentación para mantener sincronizados el grafo AST y los embeddings.",
+      "Usa `memory_map` tras editar código o documentación para mantener sincronizados el grafo AST y los embeddings (especialmente si `memory_status` indica `staleness.isStale: true`).",
     phase: 3,
   },
   {

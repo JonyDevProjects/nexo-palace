@@ -143,6 +143,28 @@ describe("agent-integration", () => {
     expect(hookOutWithDb.injectSteps[0].systemMessage.systemMessage).toContain("drift --dry-run");
     expect(hookOutWithDb.injectSteps[0].systemMessage.systemMessage).toContain("trace");
     expect(hookOutWithDb.injectSteps[0].systemMessage.systemMessage).toContain("--depth 1");
+    expect(hookOutWithDb.injectSteps[0].systemMessage.systemMessage).toContain("Cierre autónomo");
+
+    // Claude Code Stop hook se genera y respeta stop_hook_active para evitar bucles
+    const stopHook = join(dir, ".claude", "hooks", "nexo-palace-stop.cjs");
+    const claudeSettings = join(dir, ".claude", "settings.json");
+    expect(existsSync(stopHook)).toBe(true);
+    expect(existsSync(claudeSettings)).toBe(true);
+    const settingsJson = JSON.parse(readFileSync(claudeSettings, "utf8")) as {
+      hooks: { Stop: Array<{ hooks: Array<{ command: string }> }> };
+    };
+    expect(
+      settingsJson.hooks.Stop.some((s) =>
+        s.hooks.some((h) => h.command.includes("nexo-palace-stop.cjs")),
+      ),
+    ).toBe(true);
+    const stopActiveRes = spawnSync(process.execPath, [stopHook], {
+      cwd: dir,
+      input: JSON.stringify({ cwd: dir, stop_hook_active: true }),
+      encoding: "utf8",
+    });
+    expect(stopActiveRes.status).toBe(0);
+    expect(stopActiveRes.stdout).toBe("");
 
     // Idempotencia: segunda ejecución no produce cambios
     const second = initAgentIntegration(dir, {

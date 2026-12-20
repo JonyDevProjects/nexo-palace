@@ -24,14 +24,21 @@ import {
   type PalaceConfig,
   resetConfig,
 } from "./config.ts";
-import { type Db, indexProvider, indexStats, openDb, projectRuntimeStatus } from "./db.ts";
+import {
+  computeIndexStaleness,
+  type Db,
+  indexProvider,
+  indexStats,
+  openDb,
+  projectRuntimeStatus,
+} from "./db.ts";
 import { detectDrift } from "./drift.ts";
 import {
   OfflineEmbeddingProvider,
   providerFromId,
   type EmbeddingProvider,
 } from "./embedder.ts";
-import { deleteMemories, pruneMemories, recordDecision } from "./episodes.ts";
+import { deleteMemories, EPISODE_KINDS, pruneMemories, recordDecision } from "./episodes.ts";
 import { runMap } from "./map.ts";
 import { search } from "./query.ts";
 import { findPath, traceEntity } from "./trace.ts";
@@ -246,9 +253,45 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
   const server = new McpServer(
     { name: "nexo-palace", version: PACKAGE_VERSION },
     {
-      capabilities: { tools: {} },
+      capabilities: { tools: {}, prompts: {} },
       instructions: buildServerInstructions(enabled, projectLabel),
     },
+  );
+
+  // Prompt reutilizable de cierre de sesión para clientes MCP que soporten `prompts`.
+  server.registerPrompt(
+    "session-checkpoint",
+    {
+      title: "Checkpoint de cierre de sesión",
+      description:
+        "Revisa si durante la sesión hubo causas raíz, workarounds, restricciones o decisiones no obvias para persistir con memory_record_decision y sincroniza memory_map/memory_drift.",
+      argsSchema: {
+        summary: z
+          .string()
+          .optional()
+          .describe("Resumen breve opcional del trabajo o investigación realizada en la sesión."),
+      },
+    },
+    ({ summary }) => ({
+      messages: [
+        {
+          role: "user" as const,
+          content: {
+            type: "text" as const,
+            text: [
+              `Ejecuta el checkpoint de memoria de Nexo-Palace para ${projectLabel}.`,
+              summary ? `Contexto de la sesión: ${summary}` : "",
+              "1. Si se descubrió una causa raíz, workaround, restricción o se tomó una decisión técnica/de arquitectura (incluso sin editar código), llama a `memory_record_decision` con `kind`: `decision` | `finding` | `workaround` | `convention`.",
+              "2. Si hubo cambios en archivos, llama a `memory_map`.",
+              "3. Ejecuta `memory_drift` (`dryRun: true`) para detectar requisitos afectados.",
+              "4. Omite el registro si la sesión solo tuvo consultas triviales sin hallazgo nuevo.",
+            ]
+              .filter(Boolean)
+              .join("\n"),
+          },
+        },
+      ],
+    }),
   );
 
   // Sincronización dinámica con MCP Roots cuando el cliente soporta `roots/list`.
@@ -415,24 +458,32 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
     server.registerTool(
       "memory_record_decision",
       {
-        title: "Registrar una decisión de arquitectura",
+        title: "Registrar una decisión o hallazgo",
         description:
-          "Persiste una decisión tomada durante el trabajo (contexto, decisión y etiquetas) " +
-          "en la memoria del proyecto, para que los agentes futuros la recuperen. " +
-          "Úsala al cerrar una tarea tras resolver un bug complejo o fijar una convención.",
+          "Persiste una decisión de arquitectura, hallazgo de investigación, causa raíz, workaround o convención " +
+          "en la memoria del proyecto para que futuras sesiones y agentes la recuperen (incluso en sesiones de solo lectura sin edición de código). " +
+          "No registres consultas triviales sin hallazgo nuevo.",
         inputSchema: {
-          context: z.string().describe("Situación que originó la decisión (qué problema se enfrentaba)."),
-          decision: z.string().describe("Decisión tomada y su motivo."),
+          context: z.string().describe("Situación que originó la decisión o el hallazgo."),
+          decision: z.string().describe("Decisión tomada, causa raíz, workaround o convención acordada."),
+          kind: z
+            .enum(EPISODE_KINDS)
+            .optional()
+            .describe("Clasificación del episodio: 'decision' (por defecto), 'finding', 'workaround' o 'convention'."),
+          source: z
+            .string()
+            .optional()
+            .describe("Origen opcional del registro (por defecto 'mcp-agent')."),
           tags: z.array(z.string()).optional().describe("Etiquetas para la recuperación posterior (p. ej. 'iconos', 'alérgenos')."),
           relatedFiles: z.array(z.string()).optional().describe("Archivos o requisitos relacionados."),
         },
       },
-      async ({ context, decision, tags, relatedFiles }) =>
+      async ({ context, decision, kind, source, tags, relatedFiles }) =>
         withReadyContext(async ({ db, provider }) => {
           // Se usa el proveedor del índice: si se creara otro, el embedding de la
           // decisión no sería comparable con los vectores ya almacenados.
           const episode = await recordDecision(
-            { context, decision, tags, relatedFiles },
+            { context, decision, kind, source, tags, relatedFiles },
             db,
             provider,
           );
@@ -620,11 +671,14 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
         const { db } = await ensureReady();
         const stats = indexStats(db);
         const runtime = projectRuntimeStatus(ctx.config.root);
+        const staleness = computeIndexStaleness(ctx.config.root, stats.indexedAt);
         const configFile = findConfigFile(ctx.config.root);
         const warning =
           stats.nodes === 0
             ? "El índice del proyecto está vacío (0 nodos). Ejecuta memory_map o `nxpl map` para cartografiar el repositorio."
-            : null;
+            : staleness.isStale
+              ? `Índice posiblemente desactualizado: ${staleness.reasons.join("; ")}. Ejecuta memory_map o \`nxpl map\`.`
+              : null;
 
         const payload = {
           projectName: ctx.config.projectName,
@@ -632,6 +686,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
           configFile,
           dbPath: ctx.config.dbPath,
           ...runtime,
+          staleness,
           ...stats,
           ...(warning ? { warning } : {}),
         };

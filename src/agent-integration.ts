@@ -168,7 +168,8 @@ export function buildAgentProtocolMarkdown(projectName: string, palaceCommand = 
     "",
     "## 2. Registro, Sincronización y Cierre",
     ...lifecycleDocs.map((d) => `- **${d.intent}:** ${d.guidance}`),
-    `- **Respaldo CLI:** \`${palaceCommand} map\` y \`${palaceCommand} drift --dry-run\`.`,
+    "- **Pre-Response Gate (*Definition of Done*):** antes de entregar la respuesta final, si durante la sesión investigaste una causa raíz, descubriste un workaround o restricción no obvia, acordaste una convención o tomaste una decisión técnica/de arquitectura (incluso sin editar código), invoca `memory_record_decision` (`kind`: `decision` | `finding` | `workaround` | `convention`); si editaste archivos, ejecuta `memory_map`. Regla anti-ruido: no registres consultas triviales de solo lectura sin hallazgo nuevo.",
+    `- **Respaldo CLI:** \`${palaceCommand} decide --kind <decision|finding|workaround|convention> --context "<ctx>" --decision "<res>"\`, \`${palaceCommand} map\`, \`${palaceCommand} drift --dry-run\` y \`${palaceCommand} sync-session\`.`,
     "",
   ].join("\n");
 }
@@ -211,6 +212,31 @@ function buildAntigravitySessionHookScript(palaceCommand = "nxpl"): string {
   return [
     "const fs = require('node:fs');",
     "const path = require('node:path');",
+    "const { execFileSync } = require('node:child_process');",
+    "",
+    "function checkStaleness(root, dbPath) {",
+    "  const reasons = [];",
+    "  let dbMtimeMs = 0;",
+    "  try { dbMtimeMs = fs.statSync(dbPath).mtimeMs; } catch { return reasons; }",
+    "  try {",
+    "    const porcelain = execFileSync('git', ['status', '--porcelain'], {",
+    "      cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000",
+    "    }).trim();",
+    "    if (porcelain) {",
+    "      const count = porcelain.split('\\n').filter(Boolean).length;",
+    "      reasons.push(`${count} archivo(s) con cambios locales`);",
+    "    }",
+    "    const headDate = execFileSync('git', ['log', '-1', '--format=%cI'], {",
+    "      cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000",
+    "    }).trim();",
+    "    if (headDate && Date.parse(headDate) > dbMtimeMs + 1000) {",
+    "      reasons.push('último commit posterior al índice');",
+    "    }",
+    "  } catch {",
+    "    // Ignorar si no es repo Git o git no está disponible",
+    "  }",
+    "  return reasons;",
+    "}",
     "",
     "let raw = '';",
     "process.stdin.setEncoding('utf8');",
@@ -228,15 +254,125 @@ function buildAntigravitySessionHookScript(palaceCommand = "nxpl"): string {
     "    // Ignorar payload inválido y usar cwd",
     "  }",
     "",
-    "  const dbExists = fs.existsSync(path.join(root, '.nexo-palace', 'memory.sqlite3'));",
+    "  const dbPath = path.join(root, '.nexo-palace', 'memory.sqlite3');",
+    "  const dbExists = fs.existsSync(dbPath);",
+    "  const staleReasons = dbExists ? checkStaleness(root, dbPath) : [];",
+    "  const staleHint = staleReasons.length > 0",
+    `    ? \` Índice posiblemente desactualizado (\${staleReasons.join(', ')}): considera ejecutar memory_map() o \\\`${safeCli} map\\\`.\``,
+    "    : '';",
+    "  const closingHint = ' Cierre autónomo: si hallas una causa raíz, workaround, restricción o decisión no obvia (incluso sin editar código), regístrala con memory_record_decision(kind:...); si editas archivos, ejecuta memory_map().';",
     "  const msg = dbExists",
-    `    ? 'Nexo-Palace activo. MCP (si memory_* está disponible): estado -> memory_status() + memory_drift(dryRun:true) [NO memory_trace]; docs/decisiones -> memory_query(query, scope:"doc"|"decision", limit:3, includeContent?:false, sort?:"recent"); código/símbolos -> memory_trace(entity, depth:1); registro/cierre -> memory_record_decision(), memory_map(). Respaldo CLI (sin leer SKILL.md ni --help): \`${safeCli} stats\` | \`${safeCli} drift --dry-run\` | \`${safeCli} query "<q>" --scope doc --limit 3 [--no-content] [--sort recent]\` | \`${safeCli} trace "<entidad>" --depth 1\` | \`${safeCli} map\`.'`,
+    `    ? 'Nexo-Palace activo. MCP (si memory_* está disponible): estado -> memory_status() + memory_drift(dryRun:true) [NO memory_trace]; docs/decisiones -> memory_query(query, scope:"doc"|"decision", limit:3, includeContent?:false, sort?:"recent"); código/símbolos -> memory_trace(entity, depth:1); registro/cierre -> memory_record_decision(), memory_map(). Respaldo CLI (sin leer SKILL.md ni --help): \`${safeCli} stats\` | \`${safeCli} drift --dry-run\` | \`${safeCli} query "<q>" --scope doc --limit 3 [--no-content] [--sort recent]\` | \`${safeCli} trace "<entidad>" --depth 1\` | \`${safeCli} map\`.' + staleHint + closingHint`,
     `    : 'Nexo-Palace plugin instalado, pero aún no existe .nexo-palace/memory.sqlite3. Ejecuta memory_map() (si está disponible en tus herramientas MCP activas) o \`${safeCli} map\` para indexar el proyecto.';`,
     "",
     "  process.stdout.write(JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: msg } }] }));",
     "});",
     "",
   ].join("\n");
+}
+
+/**
+ * Construye el hook `Stop` para Claude Code (`.claude/hooks/nexo-palace-stop.cjs`).
+ * Recuerda una sola vez (respetando `stop_hook_active`) sincronizar `memory_map`
+ * y evaluar `memory_record_decision` cuando hay cambios locales sin indexar.
+ */
+function buildClaudeStopHookScript(palaceCommand = "nxpl"): string {
+  const safeCli = palaceCommand.replace(/'/g, "\\'");
+  return [
+    "const fs = require('node:fs');",
+    "const path = require('node:path');",
+    "const { execFileSync } = require('node:child_process');",
+    "",
+    "let raw = '';",
+    "process.stdin.setEncoding('utf8');",
+    "process.stdin.on('data', (chunk) => { raw += chunk; });",
+    "process.stdin.on('end', () => {",
+    "  let payload = {};",
+    "  try { payload = JSON.parse(raw || '{}'); } catch { payload = {}; }",
+    "  if (payload.stop_hook_active) return;",
+    "",
+    "  const root = payload.cwd || process.cwd();",
+    "  const dbPath = path.join(root, '.nexo-palace', 'memory.sqlite3');",
+    "  if (!fs.existsSync(dbPath)) return;",
+    "",
+    "  let dbMtimeMs = 0;",
+    "  try { dbMtimeMs = fs.statSync(dbPath).mtimeMs; } catch { return; }",
+    "",
+    "  let dirtyLines = [];",
+    "  try {",
+    "    const out = execFileSync('git', ['status', '--porcelain'], {",
+    "      cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000",
+    "    }).trim();",
+    "    dirtyLines = out ? out.split('\\n').filter(Boolean) : [];",
+    "  } catch {",
+    "    return;",
+    "  }",
+    "",
+    "  const newerFiles = dirtyLines",
+    "    .map((line) => line.slice(3).trim().split(' -> ').pop())",
+    "    .filter(Boolean)",
+    "    .filter((rel) => {",
+    "      try { return fs.statSync(path.join(root, rel)).mtimeMs > dbMtimeMs + 1000; } catch { return false; }",
+    "    });",
+    "",
+    "  if (newerFiles.length === 0) return;",
+    "",
+    "  const reason = `Nexo-Palace: detectados ${newerFiles.length} archivo(s) modificados tras el último índice. Antes de cerrar, sincroniza con memory_map() (o \\`${safeCli} map\\`) y registra decisiones/hallazgos relevantes con memory_record_decision().`;",
+    "  process.stdout.write(JSON.stringify({ decision: 'block', reason }));",
+    "});",
+    "",
+  ].join("\n");
+}
+
+/** Fusiona el hook `Stop` de Nexo-Palace en `.claude/settings.json` sin destruir hooks previos. */
+function upsertClaudeStopHookSettings(settingsPath: string, dryRun: boolean): FileChangeEntry {
+  const relPath = ".claude/settings.json";
+  const hookCommand = "node .claude/hooks/nexo-palace-stop.cjs";
+  let existing: Record<string, unknown> = {};
+  const existed = existsSync(settingsPath);
+  if (existed) {
+    try {
+      existing = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown>;
+    } catch {
+      return {
+        path: relPath,
+        action: "skipped",
+        kind: "rule",
+        reason: "No se pudo parsear .claude/settings.json existente",
+      };
+    }
+  }
+
+  const hooks = ((existing.hooks as Record<string, unknown> | undefined) ?? {}) as Record<string, unknown>;
+  const stopList = Array.isArray(hooks.Stop) ? (hooks.Stop as Array<Record<string, unknown>>) : [];
+  const alreadyPresent = stopList.some((entry) => {
+    const inner = Array.isArray(entry.hooks) ? (entry.hooks as Array<Record<string, unknown>>) : [];
+    return inner.some((h) => typeof h.command === "string" && h.command.includes("nexo-palace-stop.cjs"));
+  });
+
+  if (alreadyPresent) {
+    return { path: relPath, action: "unchanged", kind: "rule" };
+  }
+
+  hooks.Stop = [
+    ...stopList,
+    {
+      hooks: [
+        {
+          type: "command",
+          command: hookCommand,
+          timeout: 5,
+        },
+      ],
+    },
+  ];
+  existing.hooks = hooks;
+  const content = `${JSON.stringify(existing, null, 2)}\n`;
+  if (!dryRun) {
+    mkdirSync(dirname(settingsPath), { recursive: true });
+    writeFileSync(settingsPath, content, "utf8");
+  }
+  return { path: relPath, action: existed ? "updated" : "created", kind: "rule" };
 }
 
 /** Construye el manifiesto `hooks.json` (`SessionStart`) para Antigravity. */
@@ -559,6 +695,20 @@ export function initAgentIntegration(
         const existing = existsSync(claudePath) ? readFileSync(claudePath, "utf8") : "";
         const next = upsertManagedBlock(existing, "nexo-palace", protocolMd, "html");
         changes.push(writeTextIfChanged(claudePath, "CLAUDE.md", next, "rule", dryRun));
+        if (options.agentHooks !== false) {
+          changes.push(
+            writeTextIfChanged(
+              join(projectRoot, ".claude", "hooks", "nexo-palace-stop.cjs"),
+              ".claude/hooks/nexo-palace-stop.cjs",
+              buildClaudeStopHookScript(palaceCommand),
+              "plugin",
+              dryRun,
+            ),
+          );
+          changes.push(
+            upsertClaudeStopHookSettings(join(projectRoot, ".claude", "settings.json"), dryRun),
+          );
+        }
         break;
       }
 
