@@ -23,6 +23,7 @@ import {
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
+import { createIsolatedEnv, isHerdrAvailable, runHerdrPrompt } from "./herdr-runner.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const BENCH_SCHEMA_VERSION = "0.6.0";
@@ -83,6 +84,12 @@ export interface BenchRunOptions {
   outDir: string;
   cases?: string[];
   failUnderCoverage?: number;
+  kind?: string;
+  model?: string;
+  effort?: "low" | "medium" | "high";
+  keepWorktrees?: boolean;
+  dryRun?: boolean;
+  strict?: boolean;
 }
 
 export interface BenchResult {
@@ -108,9 +115,18 @@ export interface BenchSummary {
   cases: BenchResult[];
   passes: number;
   fails: number;
+  skips?: number;
   avgLatencyMs: number;
   coveragePct?: number;
   thresholds?: BenchThresholds;
+  fallbackFrom?: BenchMode;
+}
+
+export interface FullCaseSpec {
+  id: string;
+  name: string;
+  prompt: string;
+  expectedKeywords: string[];
 }
 
 export interface InstallBenchReport {
@@ -784,10 +800,17 @@ export function detectProject(repoRoot: string): ProjectManifest {
     }
   }
 
-  // 6. Look for entry points in source dirs (matching primary language patterns first)
+  // 6. Look for entry points at root first (e.g. main.go, manage.py, Program.cs, artisan)
   const customEntries = benchCfg.detectPatterns?.entryPoints?.[language] ?? [];
   const patterns = [...new Set([...customEntries, ...(ENTRY_POINT_PATTERNS[language] ?? [])])];
 
+  for (const entry of rootEntries) {
+    if (entry.isFile() && patterns.includes(entry.name) && !isTestFileName(entry.name)) {
+      if (!entryPoints.includes(entry.name)) entryPoints.push(entry.name);
+    }
+  }
+
+  // Then look in source dirs (matching primary language patterns)
   for (const sd of sourceDirs) {
     const files = walkFiles(absRoot, sd, { maxFiles: 400, maxDepth: 5, exts: ALL_SOURCE_EXTENSIONS });
     for (const fullPath of files) {
@@ -1675,8 +1698,13 @@ export async function runQuickBench(
   await Promise.all(Array.from({ length: limit }, () => worker()));
 
   const totalDuration = results.reduce((sum, r) => sum + r.durationMs, 0);
-  const passes = results.filter((r) => r.groundTruthHits === r.groundTruthTotal && !r.error).length;
-  const fails = results.filter((r) => r.groundTruthHits < r.groundTruthTotal || Boolean(r.error)).length;
+  const skips = results.filter((r) => r.metrics.skipped === true && !r.error).length;
+  const passes = results.filter(
+    (r) => r.metrics.skipped !== true && r.groundTruthHits === r.groundTruthTotal && !r.error,
+  ).length;
+  const fails = results.filter(
+    (r) => r.metrics.skipped !== true && (r.groundTruthHits < r.groundTruthTotal || Boolean(r.error)),
+  ).length;
   const avgLatency = results.length > 0 ? Math.round(totalDuration / results.length) : 0;
 
   const b1 = results.find((r) => r.caseId === "b1-map-coverage");
@@ -1691,6 +1719,7 @@ export async function runQuickBench(
     cases: results,
     passes,
     fails,
+    skips,
     avgLatencyMs: avgLatency,
     ...(coveragePct !== undefined ? { coveragePct } : {}),
     ...(benchConfig.thresholds ? { thresholds: benchConfig.thresholds } : {}),
@@ -1718,6 +1747,211 @@ export async function runQuickBench(
     "utf8",
   );
 
+  return summary;
+}
+
+/**
+ * Construye los 3 casos agnósticos para agentes Herdr en modo `full`
+ * usando la detección dinámica del proyecto y su grafo real.
+ */
+export function buildFullBenchCases(
+  manifest: ProjectManifest,
+  cwd: string,
+  benchConfig?: BenchConfig,
+): FullCaseSpec[] {
+  const queryTerm = getQueryForScope(manifest, "doc", benchConfig);
+  const queryKeywords = queryTerm
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((w) => w.length >= 3);
+  const targetFile = selectBestSourceFile(manifest, cwd);
+  const pair = getConnectedCodePairs(cwd, manifest)[0];
+
+  const cases: FullCaseSpec[] = [
+    {
+      id: "f1-architecture-query",
+      name: "Consulta de Arquitectura (Agente MCP)",
+      prompt: `Usa memory_query con query="${queryTerm}" y scope="doc" (limit=3). Resume en 2-3 líneas la arquitectura principal del proyecto citando rutas reales.`,
+      expectedKeywords: queryKeywords,
+    },
+  ];
+
+  if (targetFile) {
+    cases.push({
+      id: "f2-trace-entry",
+      name: "Traza Punto de Entrada (Agente MCP)",
+      prompt: `Usa memory_trace sobre "${targetFile}" con depth=1. Indica sus dependencias, tests o documentos vinculados en 2-3 líneas.`,
+      expectedKeywords: [basename(targetFile).toLowerCase()],
+    });
+  }
+
+  if (pair) {
+    cases.push({
+      id: "f3-path-explain",
+      name: "Explicación de Camino (Agente MCP)",
+      prompt: `Usa memory_path entre "${pair.from}" y "${pair.to}". Explica brevemente cómo se relacionan y cuántos saltos hay.`,
+      expectedKeywords: [basename(pair.from).toLowerCase(), basename(pair.to).toLowerCase()],
+    });
+  }
+
+  return cases;
+}
+
+/**
+ * Modo `full` del benchmark: ejecuta el baseline determinista (`quick`) y luego
+ * los casos dinámicos con agentes reales vía Herdr en entornos aislados.
+ *
+ * - Si `dryRun: true`: devuelve el plan sin lanzar agentes ni mutar git.
+ * - Si Herdr no está disponible y `strict !== true`: degrada con aviso a `runQuickBench`.
+ */
+export async function runFullBench(
+  options: Partial<BenchRunOptions> & { root: string },
+): Promise<BenchSummary> {
+  const absRoot = resolve(options.root);
+  const effectiveOutDir = options.outDir ?? join(absRoot, ".nexo-palace", "benchmarks");
+  const manifest = detectProject(absRoot);
+  const benchConfig = loadBenchConfig(absRoot);
+  const fullCases = buildFullBenchCases(manifest, absRoot, benchConfig);
+
+  if (options.dryRun) {
+    mkdirSync(effectiveOutDir, { recursive: true });
+    const dryResults: BenchResult[] = fullCases.map((fc) => ({
+      caseId: fc.id,
+      caseName: fc.name,
+      durationMs: 0,
+      exitCode: 0,
+      timedOut: false,
+      metrics: { skipped: true, dryRun: true, prompt: fc.prompt, expectedKeywords: fc.expectedKeywords },
+      groundTruthHits: 0,
+      groundTruthTotal: 0,
+      error: null,
+      rawOutput: `DRY-RUN: ${fc.prompt}`,
+      timestamp: new Date().toISOString(),
+    }));
+    const summary: BenchSummary = {
+      schemaVersion: BENCH_SCHEMA_VERSION,
+      generatedAt: new Date().toISOString(),
+      project: manifest,
+      mode: "full-dry-run",
+      totalDurationMs: 0,
+      cases: dryResults,
+      passes: 0,
+      fails: 0,
+      skips: dryResults.length,
+      avgLatencyMs: 0,
+      ...(benchConfig.thresholds ? { thresholds: benchConfig.thresholds } : {}),
+    };
+    writeFileSync(join(effectiveOutDir, "summary.json"), JSON.stringify(summary, null, 2) + "\n", "utf8");
+    writeFileSync(join(effectiveOutDir, "report.md"), generateReportMarkdown(manifest, summary, effectiveOutDir), "utf8");
+    return summary;
+  }
+
+  if (!isHerdrAvailable()) {
+    if (options.strict) {
+      throw new Error("Herdr no está disponible (herdr status falló) y se especificó --strict.");
+    }
+    console.warn("⚠ Herdr no disponible — degradando automáticamente a modo quick.");
+    const fallback = await runQuickBench({ ...options, mode: "quick" });
+    fallback.fallbackFrom = "full";
+    writeFileSync(join(effectiveOutDir, "summary.json"), JSON.stringify(fallback, null, 2) + "\n", "utf8");
+    return fallback;
+  }
+
+  // 1. Baseline determinista
+  const quickSummary = await runQuickBench({ ...options, mode: "quick" });
+
+  // 2. Casos de agente con Herdr en entornos aislados
+  const kind = options.kind ?? "agy";
+  const model = options.model;
+  const effort = options.effort ?? "medium";
+  const concurrency = Math.max(1, options.concurrency ?? 2);
+  const timeoutMs = Math.max(30_000, options.timeoutMs ?? 120_000);
+  const keepWorktrees = options.keepWorktrees === true;
+
+  const agentResults: BenchResult[] = [];
+  let cursor = 0;
+  const limit = Math.min(concurrency, Math.max(1, fullCases.length));
+
+  async function agentWorker(): Promise<void> {
+    while (cursor < fullCases.length) {
+      const idx = cursor++;
+      const fc = fullCases[idx];
+      const env = createIsolatedEnv(absRoot, fc.id, keepWorktrees);
+      try {
+        const res = await runHerdrPrompt({
+          cwd: env.dir,
+          kind,
+          model,
+          effort,
+          prompt: fc.prompt,
+          timeoutMs,
+          label: fc.id,
+        });
+        const lowerOut = res.output.toLowerCase();
+        const gtTotal = Math.max(1, fc.expectedKeywords.length);
+        const gtHits = fc.expectedKeywords.filter((kw) => lowerOut.includes(kw)).length;
+
+        const benchRes: BenchResult = {
+          caseId: fc.id,
+          caseName: fc.name,
+          durationMs: res.durationMs,
+          exitCode: res.exitCode,
+          timedOut: res.timedOut,
+          metrics: {
+            agentKind: kind,
+            model: model ?? null,
+            effort,
+            envMode: env.mode,
+            paneId: res.paneId,
+            agentName: res.agentName,
+            worktreeDir: keepWorktrees ? env.dir : null,
+            agentMetrics: res.metrics,
+          },
+          groundTruthHits: gtHits,
+          groundTruthTotal: gtTotal,
+          error: res.error,
+          rawOutput: res.output,
+          timestamp: new Date().toISOString(),
+        };
+        writeFileSync(join(effectiveOutDir, "results", `${fc.id}.json`), JSON.stringify(benchRes, null, 2) + "\n", "utf8");
+        writeFileSync(join(effectiveOutDir, "logs", `${fc.id}.log`), res.output, "utf8");
+        agentResults[idx] = benchRes;
+      } finally {
+        env.cleanup();
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: limit }, () => agentWorker()));
+
+  const allCases = [...quickSummary.cases, ...agentResults];
+  const totalDuration = allCases.reduce((sum, r) => sum + r.durationMs, 0);
+  const skips = allCases.filter((r) => r.metrics.skipped === true && !r.error).length;
+  const passes = allCases.filter(
+    (r) => r.metrics.skipped !== true && r.groundTruthHits === r.groundTruthTotal && !r.error,
+  ).length;
+  const fails = allCases.filter(
+    (r) => r.metrics.skipped !== true && (r.groundTruthHits < r.groundTruthTotal || Boolean(r.error)),
+  ).length;
+  const avgLatency = allCases.length > 0 ? Math.round(totalDuration / allCases.length) : 0;
+
+  const summary: BenchSummary = {
+    ...quickSummary,
+    mode: "full",
+    totalDurationMs: totalDuration,
+    cases: allCases,
+    passes,
+    fails,
+    skips,
+    avgLatencyMs: avgLatency,
+  };
+
+  writeFileSync(join(effectiveOutDir, "summary.json"), JSON.stringify(summary, null, 2) + "\n", "utf8");
+  writeFileSync(
+    join(effectiveOutDir, "report.md"),
+    generateReportMarkdown(manifest, summary, effectiveOutDir),
+    "utf8",
+  );
   return summary;
 }
 
@@ -1754,7 +1988,7 @@ function generateReportMarkdown(
     "",
     "---",
     "",
-    `## Resumen: ${summary.passes}/${summary.cases.length} PASSED · AVG ${summary.avgLatencyMs}ms`,
+    `## Resumen: ${summary.passes}/${summary.cases.length} PASSED${summary.skips ? ` · ${summary.skips} SKIPPED` : ""} · AVG ${summary.avgLatencyMs}ms`,
     "",
     "| Caso | Duración | Estado | GT Hits |",
     "| :--- | :---: | :---: | :---: |",
@@ -1915,6 +2149,12 @@ export async function runBenchCLI(): Promise<number> {
   const timeoutMs = Math.max(10_000, parseInt(getFlag("timeout") ?? "60000", 10));
   const failUnderRaw = getFlag("fail-under-coverage");
   const failUnderCoverage = failUnderRaw !== undefined ? Number(failUnderRaw) : undefined;
+  const kind = getFlag("kind");
+  const model = getFlag("model");
+  const effort = getFlag("effort") as "low" | "medium" | "high" | undefined;
+  const keepWorktrees = argv.includes("--keep-worktrees");
+  const dryRun = argv.includes("--dry-run");
+  const strict = argv.includes("--strict");
 
   console.log(`\n📊 Nexo-Palace Benchmark v${BENCH_SCHEMA_VERSION} (modo: ${mode})`);
 
@@ -1935,7 +2175,7 @@ export async function runBenchCLI(): Promise<number> {
   console.log(`   Casos planificados: ${selectedIds.length} (${selectedIds.join(", ")})`);
 
   try {
-    const summary = await runQuickBench({
+    const runOpts = {
       root,
       mode,
       cases: selectedIds,
@@ -1943,7 +2183,14 @@ export async function runBenchCLI(): Promise<number> {
       timeoutMs,
       outDir,
       failUnderCoverage,
-    });
+      kind,
+      model,
+      effort,
+      keepWorktrees,
+      dryRun,
+      strict,
+    };
+    const summary = mode === "full" ? await runFullBench(runOpts) : await runQuickBench(runOpts);
 
     console.log("");
     for (const c of summary.cases) {
@@ -1962,11 +2209,12 @@ export async function runBenchCLI(): Promise<number> {
       );
     }
 
+    const skipSuffix = summary.skips ? ` · ${summary.skips} SKIPPED` : "";
     const covSuffix = summary.coveragePct !== undefined ? ` · COV ${summary.coveragePct}%` : "";
     console.log("");
     console.log(`═══════════════════════════════════════════`);
     console.log(
-      ` Resultado: ${summary.passes}/${summary.cases.length} PASSED · ${summary.totalDurationMs}ms total · AVG ${summary.avgLatencyMs}ms${covSuffix}`,
+      ` Resultado: ${summary.passes}/${summary.cases.length} PASSED${skipSuffix} · ${summary.totalDurationMs}ms total · AVG ${summary.avgLatencyMs}ms${covSuffix}`,
     );
     const reportPath = outDir || join(root, ".nexo-palace", "benchmarks");
     console.log(` Reporte: ${join(reportPath, "report.md")}`);

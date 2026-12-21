@@ -8,15 +8,18 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   ALL_CASE_IDS,
   BENCH_SCHEMA_VERSION,
+  buildFullBenchCases,
   DEFAULT_QUERIES_BY_LANGUAGE,
   detectProject,
   getConnectedCodePairs,
   getQueryForScope,
   installBenchmarks,
   loadBenchConfig,
+  runFullBench,
   runQuickBench,
   selectBestSourceFile,
 } from "../../src/benchmark-harness.ts";
+import { estimateTokens, parseMeasuredTokens } from "../../src/herdr-runner.ts";
 
 const TEST_ROOT = join(tmpdir(), `nexo-bench-test-${Date.now()}`);
 const tsRepo = join(TEST_ROOT, "ts-repo");
@@ -146,7 +149,9 @@ describe("detectProject", () => {
   });
 
   it("detecta entry points para Go, Java, Kotlin, C# y PHP", () => {
-    expect(detectProject(goRepo).language).toBe("go");
+    const goManifest = detectProject(goRepo);
+    expect(goManifest.language).toBe("go");
+    expect(goManifest.entryPoints).toContain("main.go");
     expect(detectProject(javaRepo).entryPoints.some((e) => e.endsWith("Application.java"))).toBe(true);
     expect(detectProject(kotlinRepo).entryPoints.some((e) => e.endsWith("Main.kt"))).toBe(true);
     expect(detectProject(csharpRepo).entryPoints.some((e) => e.endsWith("Program.cs"))).toBe(true);
@@ -230,6 +235,7 @@ describe("runQuickBench", () => {
     expect(summary.cases.length).toBe(ALL_CASE_IDS.length);
     expect(summary.passes).toBe(ALL_CASE_IDS.length);
     expect(summary.fails).toBe(0);
+    expect(summary.skips).toBe(0);
     expect(summary.coveragePct).toBe(100);
     expect(summary.project.language).toBe("typescript");
 
@@ -265,5 +271,44 @@ describe("installBenchmarks", () => {
     const report2 = installBenchmarks(benchTestDir);
     expect(report2.filesCreated).toBe(0);
     expect(report2.changes.every((c) => c.action === "unchanged")).toBe(true);
+  });
+});
+
+describe("modo full con Herdr", () => {
+  it("buildFullBenchCases genera prompts dinámicos según el proyecto", () => {
+    const manifest = detectProject(tsRepo);
+    const cases = buildFullBenchCases(manifest, tsRepo);
+    expect(cases.map((c) => c.id)).toEqual([
+      "f1-architecture-query",
+      "f2-trace-entry",
+      "f3-path-explain",
+    ]);
+    expect(cases[0].prompt).toContain("project architecture");
+    expect(cases[1].prompt).toContain("src/index.ts");
+  });
+
+  it("runFullBench con dryRun genera plan sin lanzar Herdr", async () => {
+    const outDir = join(TEST_ROOT, "bench-full-dry");
+    const summary = await runFullBench({
+      root: process.cwd(),
+      dryRun: true,
+      outDir,
+    });
+    expect(summary.mode).toBe("full-dry-run");
+    expect(summary.skips).toBe(summary.cases.length);
+    expect(summary.fails).toBe(0);
+    expect(existsSync(join(outDir, "summary.json"))).toBe(true);
+    expect(existsSync(join(outDir, "report.md"))).toBe(true);
+  });
+
+  it("parseMeasuredTokens y estimateTokens extraen métricas del output", () => {
+    expect(estimateTokens("")).toBe(0);
+    expect(estimateTokens("12345678")).toBe(2);
+    const parsed = parseMeasuredTokens(
+      "Called 3 MCP tool\nThought for 2s, 140 tokens\nprompt_tokens: 200",
+    );
+    expect(parsed.toolCalls).toEqual({ value: 3, source: "measured" });
+    expect(parsed.promptTokens).toEqual({ value: 200, source: "measured" });
+    expect(parsed.completionTokens).toEqual({ value: 140, source: "measured" });
   });
 });
