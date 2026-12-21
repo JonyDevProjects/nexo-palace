@@ -31,6 +31,15 @@ describe("auto-discovery de docs y codeDirs", () => {
     expect(cfg.codeDirs).toEqual(["viz-app/src"]);
   });
 
+  it("detecta addons/ por defecto para proyectos tipo Odoo/Python", () => {
+    const dir = makeTempDir();
+    mkdirSync(join(dir, "addons", "mi_modulo"), { recursive: true });
+    writeFileSync(join(dir, "addons", "mi_modulo", "__init__.py"), "", "utf8");
+
+    const cfg = initProject({ root: dir });
+    expect(cfg.codeDirs).toContain("addons");
+  });
+
   it("hace fallback a ['.'] en codeDirs si no hay carpetas estándar", () => {
     const dir = makeTempDir();
     writeFileSync(join(dir, "index.ts"), "export const x = 1;\n", "utf8");
