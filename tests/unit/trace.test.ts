@@ -452,5 +452,53 @@ describe("Grafo de Trazabilidad y Resolución (trace.ts)", () => {
       expect(res.resolvedTo).not.toBeNull();
       expect(res.explanation).toContain("No se pudo resolver la entidad de origen");
     });
+
+    it("resuelve en O(V+E) sin explosión combinatoria en grafos densos con ciclos y respeta prioridad de aristas", () => {
+      // Crear un grafo denso (K18 + nodo aislado) con múltiples ciclos y aristas paralelas.
+      // El antiguo WITH RECURSIVE sin `visited` global provocaba hang exponencial (>90s).
+      const count = 18;
+      for (let i = 0; i < count; i++) {
+        upsertNode(db, {
+          id: `code:dense-${i}`,
+          type: "code",
+          path: `src/dense-${i}.ts`,
+          name: `dense-${i}.ts`,
+        });
+      }
+      for (let i = 0; i < count; i++) {
+        for (let j = i + 1; j < count; j++) {
+          upsertEdge(db, {
+            sourceId: `code:dense-${i}`,
+            targetId: `code:dense-${j}`,
+            relation: "depends_on",
+          });
+        }
+      }
+      // Arista paralela más específica entre test:server y code:server (tests > depends_on)
+      upsertEdge(db, {
+        sourceId: "test:server",
+        targetId: "code:server",
+        relation: "depends_on",
+        meta: { via: "import" },
+      });
+      // Nodo inalcanzable para forzar recorrido completo hasta maxHops=6
+      upsertNode(db, {
+        id: "code:isolated",
+        type: "code",
+        path: "src/isolated.ts",
+        name: "isolated.ts",
+      });
+
+      const t0 = Date.now();
+      const missing = findPath("src/dense-0.ts", "src/isolated.ts", 6, db);
+      const elapsedMs = Date.now() - t0;
+      expect(missing.found).toBe(false);
+      expect(elapsedMs).toBeLessThan(200);
+
+      const prioritized = findPath("tests/unit/server.test.ts", "src/server.ts", 2, db);
+      expect(prioritized.found).toBe(true);
+      expect(prioritized.hops).toBe(1);
+      expect(prioritized.edges[0].relation).toBe("tests");
+    });
   });
 });
