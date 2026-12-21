@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.6.0] - 2026-12-21
+
+### Added
+- **Generic Project-Agnostic Benchmark Harness (`src/benchmark-harness.ts`, `src/cli.ts`, `src/installer.ts`):**
+  - Added `nxpl bench [--mode quick|full] [--root <dir>] [--out <dir>] [--cases CSV] [--concurrency N] [--fail-under-coverage N]` CLI subcommand, npm scripts (`bench:harness*`), and optional `setup` integration (`installBenchmarks`).
+  - Extended `ProjectManifest` with `isMonorepo`, `workspaceCount`, and `detectedLanguages` across 9 languages (`typescript`, `javascript`, `python`, `rust`, `go`, `java`, `kotlin`, `csharp`, `php`), including hybrid subprojects (e.g., `packages/*/src-tauri/Cargo.toml`) and root-level entry point detection (`main.go`, `manage.py`, `Program.cs`, `artisan`).
+  - Added `selectBestSourceFile()`, `getConnectedCodePairs()` (read-only SQLite graph strategy hierarchy), `loadBenchConfig()` (`"bench"` section in `nexo-palace.config.json`), adaptive language queries, `coveragePct`, node-type breakdown, configurable thresholds, per-case timestamps, `skips` tracking, and ASCII latency bars in `report.md`.
+- **Herdr Full Benchmark Mode (`src/herdr-runner.ts`, `src/benchmark-harness.ts`):**
+  - Extracted reusable Herdr runner (`isHerdrAvailable`, `estimateTokens`, `parseMeasuredTokens`, `createIsolatedEnv` with `git worktree`/`clone`, `runHerdrPrompt` with guaranteed `pane close` cleanup).
+  - Added `buildFullBenchCases()` (`f1-architecture-query`, `f2-trace-entry`, `f3-path-explain`) and `runFullBench()` with `--dry-run`, `--strict`, `--kind`, `--model`, `--effort`, `--keep-worktrees`, and automatic fallback to `quick` mode when Herdr is unavailable.
+- **Rust and Go Tree-Sitter Extractors (`src/extractors/rust-extractor.ts`, `src/extractors/go-extractor.ts`):**
+  - Added `RustExtractor` (`.rs`, via `tree-sitter-rust@0.24.0`) extracting functions, structs, enums, traits, `impl` methods, `const`, `type`, doc comments, requirement IDs, and internal `mod`/`use` dependencies.
+  - Added `GoExtractor` (`.go`, via `tree-sitter-go@0.25.0`) extracting functions, receiver methods, structs, interfaces, type aliases, docs, requirement IDs, and `go.mod`-relative imports.
+  - Registered both in `ExtractorRegistry`, added `.rs`/`.go` and `addons`/`crates`/`cmd`/`pkg`/`internal` to `src/config.ts`, and updated `isTestPath()`/`findCodePaths()` in `src/extract-code.ts`.
+- **Benchmarks Documentation & Scripts:**
+  - Added `docs/benchmarks/AB-herdr-protocol-and-results.md`, `docs/benchmarks/BENCHMARK-FINDINGS-V0.5.0.md`, `docs/benchmarks/BENCHMARK-FINDINGS-V0.6.0-ITERATION.md`, `scripts/ab-herdr.ts`, and `scripts/rerun-s3-efficiency.ts`.
+
+### Fixed
+- **Graph Path BFS & Stop Hook (`src/trace.ts`, `src/agent-integration.ts`):**
+  - Hardened `findPath` BFS against combinatorial explosion in dense cyclic graphs while preserving edge-relation priority.
+  - Fixed `buildClaudeStopHookScript()` template interpolation (`safeCli` and dirty porcelain line trimming).
+- **Benchmark Harness Accuracy:**
+  - Prevented TypeScript/JavaScript false positives when `tsconfig.json` is present without real `.ts`/`.tsx` files.
+  - Fixed `b3-trace-entry` ground-truth ceiling (`gtHits <= gtTotal`), `b5-impact-src-file` field mapping (`dependencies`/`dependents`/`tests`/`requirements`/`documents`/`decisions`), CLI `--flag value` parsing, and `skips` separation from `passes`/`fails`.
+  - Updated `src/cli.ts` `stats` to include staleness warnings and ignored `.ab-runs/` in `.gitignore`.
+
+---
+
 ## [0.5.0] - 2026-12-14
 
 ### Added
