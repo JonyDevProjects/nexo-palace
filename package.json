@@ -48,7 +48,10 @@
     "postinstall": "node -e \"import('node:fs').then(fs => { if (fs.existsSync('dist/installer.js')) import('./dist/installer.js'); })\" || true",
     "palace:map": "node bin/nexo-palace.js map",
     "palace:drift": "node bin/nexo-palace.js drift --dry-run",
-    "palace:stats": "node bin/nexo-palace.js stats"
+    "palace:stats": "node bin/nexo-palace.js stats",
+    "bench:harness": "node --experimental-strip-types src/benchmark-harness.ts",
+    "bench:harness:quick": "node --experimental-strip-types src/benchmark-harness.ts --mode quick",
+    "bench:harness:full": "node --experimental-strip-types src/benchmark-harness.ts --mode full"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -62,9 +65,9 @@
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
-    "@types/node": "^22.20.5",
+    "@types/node": "^22.20.8",
     "typescript": "^5.9.3",
     "vite": "^6.4.6",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.2"
   }
 }

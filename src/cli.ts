@@ -104,6 +104,7 @@ function usage(): void {
       "                                                                       Elimina memorias o decisiones selectivamente",
       "  prune [--older-than <duración>] [--missing-files] [--dry-run]        Poda memorias antiguas o con archivos inexistentes",
       "  stats                                                               Estado del índice",
+      "  bench [--mode quick|full] [--root <dir>] [--out <dir>]              Benchmark genérico agnóstico al proyecto",
       "  serve                                                               Servidor MCP por stdio",
       "  init-agent | init-rules [--harness <lista|all>] [--no-scripts] [--no-hooks] [--mcp] [--dry-run]",
       "                                                                       Genera reglas de agente, scripts npm y Git hooks",
@@ -497,9 +498,25 @@ async function main(): Promise<number> {
     }
 
     case "stats": {
-      const runtime = projectRuntimeStatus(getConfig().root);
-      process.stdout.write(`${JSON.stringify({ ...indexStats(db), ...runtime }, null, 2)}\n`);
+      const root = getConfig().root;
+      const stats = indexStats(db);
+      const runtime = projectRuntimeStatus(root);
+      const staleness = computeIndexStaleness(root, stats.indexedAt);
+      const warning =
+        stats.nodes === 0
+          ? "El índice del proyecto está vacío (0 nodos). Ejecuta memory_map o `nxpl map` para cartografiar el repositorio."
+          : staleness.isStale
+            ? `Índice posiblemente desactualizado: ${staleness.reasons.join("; ")}. Ejecuta memory_map or \`nxpl map\`.`
+            : null;
+      process.stdout.write(
+        `${JSON.stringify({ ...stats, ...runtime, staleness, ...(warning ? { warning } : {}) }, null, 2)}\n`,
+      );
       return 0;
+    }
+
+    case "bench": {
+      const { runBenchCLI } = await import("./benchmark-harness.ts");
+      process.exit(await runBenchCLI());
     }
 
     default:
