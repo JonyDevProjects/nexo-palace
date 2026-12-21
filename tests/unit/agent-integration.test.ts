@@ -7,6 +7,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -143,6 +144,28 @@ describe("agent-integration", () => {
     expect(hookOutWithDb.injectSteps[0].systemMessage.systemMessage).toContain("drift --dry-run");
     expect(hookOutWithDb.injectSteps[0].systemMessage.systemMessage).toContain("trace");
     expect(hookOutWithDb.injectSteps[0].systemMessage.systemMessage).toContain("--depth 1");
+    expect(hookOutWithDb.injectSteps[0].systemMessage.systemMessage).toContain("Cierre autónomo");
+
+    // Claude Code Stop hook se genera y respeta stop_hook_active para evitar bucles
+    const stopHook = join(dir, ".claude", "hooks", "nexo-palace-stop.cjs");
+    const claudeSettings = join(dir, ".claude", "settings.json");
+    expect(existsSync(stopHook)).toBe(true);
+    expect(existsSync(claudeSettings)).toBe(true);
+    const settingsJson = JSON.parse(readFileSync(claudeSettings, "utf8")) as {
+      hooks: { Stop: Array<{ hooks: Array<{ command: string }> }> };
+    };
+    expect(
+      settingsJson.hooks.Stop.some((s) =>
+        s.hooks.some((h) => h.command.includes("nexo-palace-stop.cjs")),
+      ),
+    ).toBe(true);
+    const stopActiveRes = spawnSync(process.execPath, [stopHook], {
+      cwd: dir,
+      input: JSON.stringify({ cwd: dir, stop_hook_active: true }),
+      encoding: "utf8",
+    });
+    expect(stopActiveRes.status).toBe(0);
+    expect(stopActiveRes.stdout).toBe("");
 
     // Idempotencia: segunda ejecución no produce cambios
     const second = initAgentIntegration(dir, {
@@ -297,5 +320,72 @@ describe("agent-integration", () => {
     const prePush = readFileSync(join(dir, ".git", "hooks", "pre-push"), "utf8");
     expect(prePush).toContain("./node_modules/.bin/nxpl drift --dry-run");
     expect(prePush).toContain("npx --no-install nxpl drift --dry-run");
+  });
+
+  it("nexo-palace-stop.cjs interpola safeCli y bloquea una vez cuando hay cambios más nuevos que el índice", () => {
+    const dir = makeTempDir();
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "stop-hook-app" }, null, 2), "utf8");
+    writeFileSync(join(dir, ".gitignore"), ".nexo-palace/\n", "utf8");
+    spawnSync("git", ["init"], { cwd: dir, encoding: "utf8" });
+    spawnSync("git", ["config", "user.email", "test@example.com"], { cwd: dir, encoding: "utf8" });
+    spawnSync("git", ["config", "user.name", "Test User"], { cwd: dir, encoding: "utf8" });
+    spawnSync("git", ["add", "package.json", ".gitignore"], { cwd: dir, encoding: "utf8" });
+    spawnSync("git", ["commit", "-m", "init"], { cwd: dir, encoding: "utf8" });
+
+    initAgentIntegration(dir, { harnesses: ["claude"], gitHooks: false, scripts: false });
+    const stopHook = join(dir, ".claude", "hooks", "nexo-palace-stop.cjs");
+    const hookSrc = readFileSync(stopHook, "utf8");
+    expect(hookSrc).not.toContain("${safeCli}");
+
+    // Caso 1: sin DB -> salida vacía, exit 0
+    const noDbRes = spawnSync(process.execPath, [stopHook], {
+      cwd: dir,
+      input: JSON.stringify({ cwd: dir, stop_hook_active: false }),
+      encoding: "utf8",
+    });
+    expect(noDbRes.status).toBe(0);
+    expect(noDbRes.stdout).toBe("");
+
+    // Crear DB con mtime en el pasado sobre un árbol git limpio
+    spawnSync("git", ["add", "-A"], { cwd: dir, encoding: "utf8" });
+    spawnSync("git", ["commit", "-m", "add claude hook"], { cwd: dir, encoding: "utf8" });
+    mkdirSync(join(dir, ".nexo-palace"), { recursive: true });
+    const dbPath = join(dir, ".nexo-palace", "memory.sqlite3");
+    writeFileSync(dbPath, "", "utf8");
+    const pastDate = new Date(Date.now() - 60_000);
+    utimesSync(dbPath, pastDate, pastDate);
+
+    // Caso 2: repo limpio -> salida vacía, exit 0
+    const cleanRes = spawnSync(process.execPath, [stopHook], {
+      cwd: dir,
+      input: JSON.stringify({ cwd: dir, stop_hook_active: false }),
+      encoding: "utf8",
+    });
+    expect(cleanRes.status).toBe(0);
+    expect(cleanRes.stdout).toBe("");
+
+    // Caso 3: archivo tracked modificado más nuevo que la DB con stop_hook_active: false -> bloquea con comando interpolado
+    // (cubre la regresión de .trim() recortando el espacio inicial de ' M <file>' en git status --porcelain)
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "stop-hook-app", version: "0.0.2" }, null, 2), "utf8");
+    const dirtyRes = spawnSync(process.execPath, [stopHook], {
+      cwd: dir,
+      input: JSON.stringify({ cwd: dir, stop_hook_active: false }),
+      encoding: "utf8",
+    });
+    expect(dirtyRes.status).toBe(0);
+    expect(dirtyRes.stderr).toBe("");
+    const parsed = JSON.parse(dirtyRes.stdout) as { decision: string; reason: string };
+    expect(parsed.decision).toBe("block");
+    expect(parsed.reason).toContain("npx --yes @ijonydev/nexo-palace map");
+    expect(parsed.reason).not.toContain("${safeCli}");
+
+    // Caso 4: stop_hook_active: true -> no vuelve a bloquear (cero bucles)
+    const loopGuardRes = spawnSync(process.execPath, [stopHook], {
+      cwd: dir,
+      input: JSON.stringify({ cwd: dir, stop_hook_active: true }),
+      encoding: "utf8",
+    });
+    expect(loopGuardRes.status).toBe(0);
+    expect(loopGuardRes.stdout).toBe("");
   });
 });

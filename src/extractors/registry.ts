@@ -3,8 +3,10 @@
  */
 import { BashExtractor } from "./bash-extractor.ts";
 import { CssExtractor } from "./css-extractor.ts";
+import { GoExtractor } from "./go-extractor.ts";
 import { HtmlExtractor } from "./html-extractor.ts";
 import { PythonExtractor } from "./python-extractor.ts";
+import { RustExtractor } from "./rust-extractor.ts";
 import { SqlExtractor } from "./sql-extractor.ts";
 import { TsExtractor } from "./ts-extractor.ts";
 import type { LanguageExtractor } from "./types.ts";
@@ -51,5 +53,7 @@ export function createDefaultRegistry(): ExtractorRegistry {
   registry.register(new CssExtractor());
   registry.register(new SqlExtractor());
   registry.register(new BashExtractor());
+  registry.register(new RustExtractor());
+  registry.register(new GoExtractor());
   return registry;
 }

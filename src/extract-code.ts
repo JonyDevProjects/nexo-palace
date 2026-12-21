@@ -68,15 +68,15 @@ export function hashContent(text: string): string {
 export function isTestPath(relPath: string): boolean {
   if (/^(tests|test|e2e)\//.test(relPath)) return true;
   if (/(?:^|\/)(?:tests|test|e2e|backend-e2e|frontend-e2e|__tests__)\//.test(relPath)) return true;
-  if (/\.(test|spec)\.(?:[cm]?[jt]sx?|py|html|css|scss|sql)$/.test(relPath)) return true;
-  if (/(?:^|\/)(?:test_[^/]+\.py|[^/]+_test\.py)$/.test(relPath)) return true;
+  if (/\.(test|spec)\.(?:[cm]?[jt]sx?|py|rs|go|html|css|scss|sql)$/.test(relPath)) return true;
+  if (/(?:^|\/)(?:test_[^/]+\.py|[^/]+_test\.(?:py|go)|[^/]+\.test\.rs)$/.test(relPath)) return true;
   return false;
 }
 
 /** Detecta los paths de código citados dentro de un texto. */
 export function findCodePaths(text: string, knownPaths: Set<string>): string[] {
   const found = new Set<string>();
-  const re = /(?:^|[\s`("'\[])([\w./-]+\.(?:[cm]?[jt]sx?|py|html|css|scss|less|sql))/g;
+  const re = /(?:^|[\s`("'\[])([\w./-]+\.(?:[cm]?[jt]sx?|py|rs|go|html|css|scss|less|sql))/g;
   for (const match of text.matchAll(re)) {
     const candidate = match[1].replace(/^[./]+/, "");
     if (knownPaths.has(candidate)) found.add(candidate);

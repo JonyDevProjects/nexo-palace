@@ -726,6 +726,20 @@ export async function main(): Promise<void> {
     } else {
       console.log("\nPuedes configurarlo más adelante ejecutando:\n  \x1b[36mnpx --no-install nxpl init-agent\x1b[0m (o \x1b[36mnxpl init-agent\x1b[0m si es global)\n");
     }
+
+    const shouldBenchmark = await confirmPrompt(
+      "¿Deseas instalar el benchmark genérico para medir el desempeño del índice en este proyecto?",
+      false,
+    );
+    if (shouldBenchmark) {
+      const { installBenchmarks } = await import("./benchmark-harness.ts");
+      const benchReport = installBenchmarks(effectiveRoot);
+      console.log(`\n📊 Benchmark instalado (${benchReport.filesCreated} archivos):`);
+      for (const entry of benchReport.changes) {
+        console.log(`   - [${entry.action}] ${entry.path}`);
+      }
+      console.log("\nPuedes ejecutarlo con:\n  \x1b[36mnxpl bench [--mode quick|full] [--root <dir>]\x1b[0m\n");
+    }
   } catch (err) {
     // Si el usuario cancela (Ctrl+C) o hay error, no romper la instalación
     console.log("\n⚠️ Instalación sin configuración automática. Usa PALACE_EMBED_PROVIDER al indexar.\n");

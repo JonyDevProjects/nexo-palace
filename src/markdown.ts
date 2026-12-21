@@ -280,11 +280,14 @@ export function stripCodeBlocks(text: string): string {
     .replace(/~~~[\s\S]*?~~~/g, " ");
 }
 
-/** Extrae los IDs de requisito presentes en un texto. */
+/** Extrae los IDs de requisito presentes en un texto (excluye placeholders tipo `RF-XX`). */
 export function extractRequirementIds(text: string): string[] {
   const found = text.match(requirementRegex());
   if (!found) return [];
-  return Array.from(new Set(found.map((s) => normalizeRequirementId(s))));
+  const ids = found
+    .map((s) => normalizeRequirementId(s))
+    .filter((id) => !/-X+$/i.test(id));
+  return Array.from(new Set(ids));
 }
 
 /** Divide un texto largo en trozos por párrafos, sin partir bloques. */

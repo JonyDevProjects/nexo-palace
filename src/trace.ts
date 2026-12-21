@@ -416,7 +416,7 @@ function formatPathExplanation(nodes: TraceNode[], edges: PathHop[]): string {
 
 /**
  * Encuentra el camino más corto entre dos entidades en el grafo de trazabilidad
- * utilizando una consulta recursiva (`WITH RECURSIVE`) sobre SQLite.
+ * mediante BFS con conjunto global `visited` en O(V + E).
  */
 export function findPath(
   from: string,
@@ -479,50 +479,94 @@ export function findPath(
     };
   }
 
-  const query = `
-    WITH RECURSIVE
-      graph_edges AS (
-        SELECT source_id AS src, target_id AS dst, relation, 'outgoing' AS direction, meta FROM edges
-        UNION ALL
-        SELECT target_id AS src, source_id AS dst, relation, 'incoming' AS direction, meta FROM edges
-      ),
-      paths(curr, path_nodes, path_edges, hops) AS (
-        SELECT
-          ? AS curr,
-          json_array(?),
-          json_array(),
-          0
-        UNION ALL
-        SELECT
-          ge.dst,
-          json_insert(p.path_nodes, '$[#]', ge.dst),
-          json_insert(
-            p.path_edges,
-            '$[#]',
-            json_object(
-              'from', ge.src,
-              'to', ge.dst,
-              'relation', ge.relation,
-              'direction', ge.direction,
-              'meta', ge.meta
-            )
-          ),
-          p.hops + 1
-        FROM paths p
-        JOIN graph_edges ge ON ge.src = p.curr
-        WHERE p.hops < ?
-          AND instr(p.path_nodes, '"' || ge.dst || '"') = 0
-      )
-    SELECT hops, path_nodes, path_edges FROM paths WHERE curr = ? ORDER BY hops ASC LIMIT 1;
-  `;
+  const RELATION_PRIORITY: Record<string, number> = {
+    tests: 5,
+    implements: 4,
+    governed_by: 3,
+    references: 2,
+    contains: 1,
+    depends_on: 0,
+  };
 
-  const row = db
-    .prepare(query)
-    .get(fromNode.id, fromNode.id, safeMaxHops, toNode.id) as
-    | { hops: number; path_nodes: string; path_edges: string }
-    | undefined;
+  interface AdjEdge {
+    to: string;
+    relation: string;
+    direction: "outgoing" | "incoming";
+    meta: string | null;
+  }
 
-  if (!row) {
+  const allEdges = db
+    .prepare("SELECT source_id, target_id, relation, meta FROM edges")
+    .all() as Array<{
+    source_id: string;
+    target_id: string;
+    relation: string;
+    meta: string | null;
+  }>;
+
+  const adj = new Map<string, AdjEdge[]>();
+  const addAdj = (fromId: string, edge: AdjEdge): void => {
+    let list = adj.get(fromId);
+    if (!list) {
+      list = [];
+      adj.set(fromId, list);
+    }
+    list.push(edge);
+  };
+
+  for (const e of allEdges) {
+    addAdj(e.source_id, {
+      to: e.target_id,
+      relation: e.relation,
+      direction: "outgoing",
+      meta: e.meta,
+    });
+    addAdj(e.target_id, {
+      to: e.source_id,
+      relation: e.relation,
+      direction: "incoming",
+      meta: e.meta,
+    });
+  }
+
+  // Preferir relaciones más específicas y dirección saliente ante empates en paralelo
+  for (const list of adj.values()) {
+    if (list.length > 1) {
+      list.sort((a, b) => {
+        const prioDiff = (RELATION_PRIORITY[b.relation] ?? -1) - (RELATION_PRIORITY[a.relation] ?? -1);
+        if (prioDiff !== 0) return prioDiff;
+        if (a.direction !== b.direction) return a.direction === "outgoing" ? -1 : 1;
+        return a.to.localeCompare(b.to);
+      });
+    }
+  }
+
+  const visited = new Set<string>([fromNode.id]);
+  const parent = new Map<string, { prev: string; edge: AdjEdge }>();
+  const queue: Array<{ id: string; depth: number }> = [{ id: fromNode.id, depth: 0 }];
+  let found = false;
+
+  for (let head = 0; head < queue.length; head++) {
+    const curr = queue[head];
+    if (curr.depth >= safeMaxHops) continue;
+
+    const neighbors = adj.get(curr.id);
+    if (!neighbors) continue;
+
+    for (const edge of neighbors) {
+      if (visited.has(edge.to)) continue;
+      visited.add(edge.to);
+      parent.set(edge.to, { prev: curr.id, edge });
+      if (edge.to === toNode.id) {
+        found = true;
+        break;
+      }
+      queue.push({ id: edge.to, depth: curr.depth + 1 });
+    }
+    if (found) break;
+  }
+
+  if (!found) {
     return {
       from,
       to,
@@ -538,14 +582,31 @@ export function findPath(
     };
   }
 
-  const nodeIds = JSON.parse(row.path_nodes) as string[];
-  const rawEdges = JSON.parse(row.path_edges) as Array<{
+  const nodeIds: string[] = [toNode.id];
+  const rawEdges: Array<{
     from: string;
     to: string;
     relation: string;
     direction: "outgoing" | "incoming";
     meta: string | null;
-  }>;
+  }> = [];
+
+  let cursor = toNode.id;
+  while (cursor !== fromNode.id) {
+    const step = parent.get(cursor);
+    if (!step) break;
+    rawEdges.push({
+      from: step.prev,
+      to: cursor,
+      relation: step.edge.relation,
+      direction: step.edge.direction,
+      meta: step.edge.meta,
+    });
+    nodeIds.push(step.prev);
+    cursor = step.prev;
+  }
+  nodeIds.reverse();
+  rawEdges.reverse();
 
   const placeholders = nodeIds.map(() => "?").join(",");
   const nodeRows = db
@@ -607,7 +668,7 @@ export function findPath(
     candidatesFrom: resFrom.candidates.map(toTraceNode),
     candidatesTo: resTo.candidates.map(toTraceNode),
     found: true,
-    hops: row.hops,
+    hops: rawEdges.length,
     nodes,
     edges,
     explanation: formatPathExplanation(nodes, edges),

@@ -9,3 +9,5 @@ export * from "./html-extractor.ts";
 export * from "./css-extractor.ts";
 export * from "./sql-extractor.ts";
 export * from "./bash-extractor.ts";
+export * from "./rust-extractor.ts";
+export * from "./go-extractor.ts";

@@ -545,6 +545,63 @@ export function projectRuntimeStatus(root: string): ProjectRuntimeStatus {
   return { version, git };
 }
 
+/** Resumen de frescura del índice respecto a Git. */
+export interface IndexStaleness {
+  isStale: boolean;
+  reasons: string[];
+  headCommittedAt: string | null;
+  dirtyCount: number;
+}
+
+/** Evalúa si el índice podría estar desactualizado frente a Git sin lanzar excepciones. */
+export function computeIndexStaleness(root: string, indexedAt: string | null): IndexStaleness {
+  const reasons: string[] = [];
+  let headCommittedAt: string | null = null;
+  let dirtyCount = 0;
+
+  if (!indexedAt) {
+    return { isStale: true, reasons: ["El índice aún no tiene fecha de indexación"], headCommittedAt, dirtyCount };
+  }
+
+  const indexedMs = Date.parse(indexedAt);
+  const runGit = (args: string[]): string | null => {
+    try {
+      return execFileSync("git", args, {
+        cwd: root,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      }).trim();
+    } catch {
+      return null;
+    }
+  };
+
+  if (runGit(["rev-parse", "--is-inside-work-tree"]) === "true") {
+    const porcelain = runGit(["status", "--porcelain"]);
+    if (porcelain) {
+      dirtyCount = porcelain.split("\n").filter(Boolean).length;
+      if (dirtyCount > 0) {
+        reasons.push(`${dirtyCount} archivo(s) con cambios sin commitear`);
+      }
+    }
+    const commitIso = runGit(["log", "-1", "--format=%cI"]);
+    if (commitIso) {
+      headCommittedAt = commitIso;
+      const commitMs = Date.parse(commitIso);
+      if (Number.isFinite(commitMs) && Number.isFinite(indexedMs) && commitMs > indexedMs + 1000) {
+        reasons.push("El último commit es posterior a la última indexación");
+      }
+    }
+  }
+
+  return {
+    isStale: reasons.length > 0,
+    reasons,
+    headCommittedAt,
+    dirtyCount,
+  };
+}
+
 /** Resumen estadístico del índice. */
 export function indexStats(db: Db): {
   nodes: number;

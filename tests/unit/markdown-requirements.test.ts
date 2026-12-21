@@ -43,4 +43,10 @@ describe("diccionario de prefijos y normalización cruzada", () => {
     expect(ids).toContain("US-20");
     expect(ids).toContain("EPC-01");
   });
+
+  it("ignora identificadores placeholder como RF-XX, US-XX, EPC-XX y US-XXX", () => {
+    const text = "Ejemplos: @implements RF-XX, US-XX, EPC-XX, US-XXX y real RF-07.";
+    const ids = extractRequirementIds(text);
+    expect(ids).toEqual(["RF-07"]);
+  });
 });
