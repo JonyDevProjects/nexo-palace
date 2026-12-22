@@ -1,0 +1,4 @@
+# --- nexo-palace:start ---
+# Evita conflictos de merge en la memoria episódica compartida (JSONL inmutable por ID)
+docs/episodes.jsonl merge=union
+# --- nexo-palace:end ---

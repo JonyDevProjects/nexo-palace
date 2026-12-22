@@ -21,11 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added `reconcileEpisodeEdges()` invoked at the end of `runMap()` so `map` and `import` are commutative (reference edges are linked even when `import` runs before `map`).
   - Added `--include-docs` backfill support in `exportEpisodes()` to include historical `decision` nodes reconstructed from `docs/decisions.md` without duplicating rows in `episodes`.
   - Fixed `extractADRsFromContent()` in `src/ingest-docs.ts` to parse `**Hallazgo:**`, `**Workaround:**`, `**Convención:**`, and `* **Tipo:**` alongside `**Decisión:**`.
-- **Gitflow Workflow Governance (Section 4.6 — `src/config.ts`, `src/ingest-docs.ts`, `src/agent-integration.ts`, `src/instructions.ts`, `src/server.ts`):**
+- **Gitflow & Zero-Collision Team Workflow (Section 4.6 & Capa 2 — `src/config.ts`, `src/ingest-docs.ts`, `src/agent-integration.ts`, `src/instructions.ts`, `src/server.ts`, `src/cli.ts`):**
   - Automatically classified `CONTRIBUTING.md`, `CONTRIBUTING.en.md`, and `CONTRIBUTING.es.md` as `taste` nodes in both `detectDecisionDirs()` and `ingestDocuments()`.
   - Added `detectGitflow()` and injected a `## 3. Gobernanza Gitflow` directive into generated multi-harness rules (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`, `SKILL.md`) for repos using `develop` + `main`/`master`.
   - Added a `pre-commit` Gitflow guardrail block in `installGitHooks()` (warns by default; blocks with `exit 1` when `strict: true`).
+  - Added a `post-merge` Git hook running `map --best-effort` and conditional `import` when `docs/episodes.jsonl` exists.
+  - Added `ensureGitAttributes()` (invoked by `initAgentIntegration()`) and `.gitattributes` setting `docs/episodes.jsonl merge=union` for conflict-free parallel team merges.
+  - Upgraded `nxpl sync-session` to auto-import `docs/episodes.jsonl` when present and report `episodesSync`.
   - Updated `buildServerInstructions()` and `src/server.ts` to emit an `AVISO GITFLOW` warning when the active branch is `main`, `master`, or `develop`.
+  - Seeded canonical `docs/episodes.jsonl` via `nxpl export --include-docs` (`36` decisions, `0` duplicates).
 - **Benchmark Skill Asset (`src/benchmark-harness.ts`):**
   - Added `buildBenchmarkSkillMarkdown()` and installed `.agents/plugins/nexo-palace/skills/nexo-palace-benchmark/SKILL.md` from `installBenchmarks()`.
 

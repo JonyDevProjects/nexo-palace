@@ -15,6 +15,7 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import {
   detectHarnesses,
+  ensureGitAttributes,
   ensurePackageScripts,
   initAgentIntegration,
   installGitHooks,
@@ -209,16 +210,40 @@ describe("agent-integration", () => {
     chmodSync(join(dir, ".husky", "post-commit"), 0o755);
 
     const results = installGitHooks(dir, { strict: true });
-    expect(results.map((r) => r.path)).toEqual([".husky/post-commit", ".husky/pre-push"]);
+    expect(results.map((r) => r.path)).toEqual([
+      ".husky/post-commit",
+      ".husky/post-merge",
+      ".husky/pre-push",
+    ]);
 
     const postCommit = readFileSync(join(dir, ".husky", "post-commit"), "utf8");
     expect(postCommit).toContain("echo 'done'");
     expect(postCommit).toContain("map --best-effort");
     expect(postCommit).not.toContain("--provider offline");
 
+    const postMerge = readFileSync(join(dir, ".husky", "post-merge"), "utf8");
+    expect(postMerge).toContain("map --best-effort");
+    expect(postMerge).toContain("docs/episodes.jsonl");
+    expect(postMerge).toContain("import");
+
     const prePush = readFileSync(join(dir, ".husky", "pre-push"), "utf8");
     expect(prePush).toContain("drift --strict");
     expect((statSync(join(dir, ".husky", "pre-push")).mode & 0o111) !== 0).toBe(true);
+  });
+
+  it("ensureGitAttributes añade merge=union para docs/episodes.jsonl de forma idempotente", () => {
+    const dir = makeTempDir();
+    mkdirSync(join(dir, ".git"), { recursive: true });
+    writeFileSync(join(dir, ".gitattributes"), "*.png binary\n", "utf8");
+
+    const first = ensureGitAttributes(dir);
+    expect(first.action).toBe("updated");
+    const content = readFileSync(join(dir, ".gitattributes"), "utf8");
+    expect(content).toContain("*.png binary");
+    expect(content).toContain("docs/episodes.jsonl merge=union");
+
+    const second = ensureGitAttributes(dir);
+    expect(second.action).toBe("unchanged");
   });
 
   it("installGitHooks añade guardarraíl pre-commit en repositorios Gitflow", () => {

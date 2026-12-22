@@ -19,6 +19,8 @@
  *
  * El mismo motor se expone como servidor MCP en `server.ts`.
  */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { closeDb, computeIndexStaleness, indexProvider, indexStats, openDb, projectRuntimeStatus } from "./db.ts";
 import { getConfig, initProject, loadEnv, OFFLINE_EMBEDDING_DIM } from "./config.ts";
 import {
@@ -29,6 +31,7 @@ import {
 } from "./embedder.ts";
 import { detectDrift } from "./drift.ts";
 import {
+  DEFAULT_EPISODES_EXPORT_FILE,
   deleteMemories,
   EPISODE_KINDS,
   type EpisodeKind,
@@ -450,7 +453,28 @@ async function main(): Promise<number> {
         mapSkipped = res.skipped;
       }
 
-      const afterStats = mapped ? indexStats(db) : beforeStats;
+      let episodesSync: {
+        importedCount: number;
+        skippedCount: number;
+        unresolvedFiles: number;
+        errors: string[];
+      } | null = null;
+      const episodesPath = join(root, DEFAULT_EPISODES_EXPORT_FILE);
+      if (existsSync(episodesPath)) {
+        const imp = await importEpisodes(
+          { inPath: DEFAULT_EPISODES_EXPORT_FILE },
+          db,
+          queryProvider(db),
+        );
+        episodesSync = {
+          importedCount: imp.importedCount,
+          skippedCount: imp.skippedCount,
+          unresolvedFiles: imp.unresolvedFiles.length,
+          errors: imp.errors,
+        };
+      }
+
+      const afterStats = mapped || (episodesSync?.importedCount ?? 0) > 0 ? indexStats(db) : beforeStats;
       const drift = detectDrift({ mark: false }, db);
       process.stdout.write(
         `${JSON.stringify(
@@ -459,6 +483,7 @@ async function main(): Promise<number> {
             stalenessBefore: staleness,
             mapped,
             mapSkipped,
+            episodesSync,
             recentDecisions: afterStats.recentDecisions,
             driftEvents: drift.events.length,
             indexedAt: afterStats.indexedAt,

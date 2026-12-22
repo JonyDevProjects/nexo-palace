@@ -599,6 +599,14 @@ export function installGitHooks(
     formatGitHookCommand(cmd, "map --best-effort", " >/dev/null 2>&1 || true"),
   ].join("\n");
 
+  const postMergeBlock = [
+    "# Sincroniza la memoria de Nexo-Palace e importa episodios compartidos tras pull/merge",
+    formatGitHookCommand(cmd, "map --best-effort", " >/dev/null 2>&1 || true"),
+    "if [ -f docs/episodes.jsonl ]; then",
+    `  ${formatGitHookCommand(cmd, "import", " >/dev/null 2>&1 || true").replace(/\n/g, "\n  ")}`,
+    "fi",
+  ].join("\n");
+
   const driftArgs = options.strict ? "drift --strict" : "drift --dry-run";
   const prePushBlock = [
     "# Comprueba si hay requisitos afectados por deriva antes de push",
@@ -608,6 +616,7 @@ export function installGitHooks(
   const gitflow = detectGitflow(projectRoot);
   const entries: Array<{ name: string; block: string }> = [
     { name: "post-commit", block: postCommitBlock },
+    { name: "post-merge", block: postMergeBlock },
     { name: "pre-push", block: prePushBlock },
   ];
 
@@ -644,6 +653,34 @@ export function installGitHooks(
   }
 
   return results;
+}
+
+/**
+ * Configura `.gitattributes` para que `docs/episodes.jsonl` use `merge=union`,
+ * evitando conflictos de merge cuando varios desarrolladores registran episodios en paralelo.
+ */
+export function ensureGitAttributes(
+  projectRoot: string,
+  options: { dryRun?: boolean } = {},
+): FileChangeEntry {
+  const dryRun = options.dryRun ?? false;
+  if (!existsSync(join(projectRoot, ".git"))) {
+    return {
+      path: ".gitattributes",
+      action: "skipped",
+      kind: "git-hook",
+      reason: "No se detectó repositorio Git (.git)",
+    };
+  }
+
+  const absPath = join(projectRoot, ".gitattributes");
+  const existing = existsSync(absPath) ? readFileSync(absPath, "utf8") : "";
+  const block = [
+    "# Evita conflictos de merge en la memoria episódica compartida (JSONL inmutable por ID)",
+    "docs/episodes.jsonl merge=union",
+  ].join("\n");
+  const next = upsertManagedBlock(existing, "nexo-palace", block, "hash");
+  return writeTextIfChanged(absPath, ".gitattributes", next, "git-hook", dryRun);
 }
 
 /** Obtiene el nombre del proyecto a partir de `nexo-palace.config.json`, `package.json` o la carpeta. */
@@ -838,6 +875,7 @@ export function initAgentIntegration(
 
   if (options.gitHooks !== false) {
     changes.push(...installGitHooks(projectRoot, { dryRun, strict: options.strictHooks }));
+    changes.push(ensureGitAttributes(projectRoot, { dryRun }));
   }
 
   return {
