@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.7.0] - 2026-12-22
+
+### Added
+- **Typed Confidence Edges (T1 — `src/schema.sql`, `src/db.ts`, `src/extract-code.ts`, `src/ingest-docs.ts`, `src/episodes.ts`, `src/trace.ts`):**
+  - Added `origin` column (`'extracted' | 'inferred'`, default `'extracted'`) to `edges` with an idempotent incremental migration in `applyMigrations()`.
+  - Exported `EDGE_ORIGINS` and `EdgeOrigin` from `src/db.ts` and persisted `origin` in `upsertEdge()`.
+  - Tagged explicit relationships (`import`, `@implements`, `contains`, `decision`) as `extracted` and heuristic documentation path mentions (`path-mention`) as `inferred` (`confidence: 0.7`).
+  - Surfaced `confidence` and `origin` on entries returned by `traceEntity()` and hops returned by `findPath()`.
+- **Git-Friendly Episodic Export & Import (T3 — `src/episodes.ts`, `src/cli.ts`):**
+  - Added `exportEpisodes()` and `importEpisodes()` using a deterministic JSONL schema (`nexo-palace.episode.v1`, sorted by `created_at ASC, id ASC`, defaulting to `docs/episodes.jsonl`).
+  - Import is idempotent (skips existing episode IDs), supports `--dry-run`, rebuilds graph nodes/edges/chunks/vectors, and exposes `nxpl export [--out <file>]` and `nxpl import [--in <file>] [--dry-run]`.
+- **Gitflow Workflow Governance (Section 4.6 — `src/config.ts`, `src/ingest-docs.ts`, `src/agent-integration.ts`, `src/instructions.ts`, `src/server.ts`):**
+  - Automatically classified `CONTRIBUTING.md`, `CONTRIBUTING.en.md`, and `CONTRIBUTING.es.md` as `taste` nodes in both `detectDecisionDirs()` and `ingestDocuments()`.
+  - Added `detectGitflow()` and injected a `## 3. Gobernanza Gitflow` directive into generated multi-harness rules (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`, `SKILL.md`) for repos using `develop` + `main`/`master`.
+  - Added a `pre-commit` Gitflow guardrail block in `installGitHooks()` (warns by default; blocks with `exit 1` when `strict: true`).
+  - Updated `buildServerInstructions()` and `src/server.ts` to emit an `AVISO GITFLOW` warning when the active branch is `main`, `master`, or `develop`.
+- **Benchmark Skill Asset (`src/benchmark-harness.ts`):**
+  - Added `buildBenchmarkSkillMarkdown()` and installed `.agents/plugins/nexo-palace/skills/nexo-palace-benchmark/SKILL.md` from `installBenchmarks()`.
+
+---
+
 ## [0.6.0] - 2026-12-21
 
 ### Added
