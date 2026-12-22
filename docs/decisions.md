@@ -185,3 +185,9 @@
 * **Hallazgo:** Tres causas raíz detectadas: (1) importEpisodes omite en silencio aristas references si relatedFiles no existe en nodes y runMap no reconcilia aristas desde la tabla episodes, haciendo map/import no conmutativos; (2) docs/decisions.md tiene 35 bloques (todos con Episodio ID) pero solo 13 están en la tabla episodes local (22 históricos reconstruidos solo en nodes); (3) extractADRsFromContent en src/ingest-docs.ts solo captura **Decisión:**, por lo que bloques finding/workaround/convention reconstruidos desde Markdown perderían su título ('Sin título').
 * **Archivos relacionados:** src/episodes.ts, src/ingest-docs.ts, src/map.ts
 * **Episodio:** `decision:2026-12-22T14-58-33-359Z`
+### 2026-12-22 — ci, npm, tree-sitter-rust, eresolve, v0.7.0
+* **Tipo:** `finding`
+* **Contexto:** Verificación de CI en PR #11 (release 0.7.0, run 51094873961).
+* **Hallazgo:** El job 'test' en CI falla en 'npm ci' por conflicto ERESOLVE preexistente de v0.6.0: tree-sitter-rust@0.24.0 (última versión en npm) declara peerOptional tree-sitter@^0.22.1 mientras el proyecto usa tree-sitter@^0.25.1 (en runtime los extractores pasan). Se requiere resolver en package.json (overrides / bajar tree-sitter o ajustar CI con --legacy-peer-deps) antes de mergear PR #11.
+* **Archivos relacionados:** package.json, .github/workflows/ci.yml
+* **Episodio:** `decision:2026-12-22T15-27-24-382Z`
