@@ -7,6 +7,8 @@ import { closeDb, ensureVecTable, openDb, upsertNode } from "../../src/db.ts";
 import { OfflineEmbeddingProvider } from "../../src/embedder.ts";
 import {
   deleteMemories,
+  exportEpisodes,
+  importEpisodes,
   parseDurationMs,
   pruneMemories,
   recordDecision,
@@ -225,5 +227,50 @@ describe("episodes: deleteMemories & pruneMemories", () => {
     const md = readFileSync(join(dir, "docs", "decisions.md"), "utf8");
     expect(md).toContain("* **Tipo:** `finding`");
     expect(md).toContain("* **Hallazgo:** La causa raíz");
+  });
+
+  it("exportEpisodes e importEpisodes realizan round-trip JSONL idempotente", async () => {
+    const dir = setupWorkspace();
+    const db = openDb(join(dir, ".nexo-palace", "memory.sqlite"));
+    const provider = new OfflineEmbeddingProvider();
+    ensureVecTable(db, provider.dim, provider.name);
+
+    const rec = await recordDecision(
+      {
+        context: "Necesitamos compartir memoria episódica vía Git",
+        decision: "Exportar episodios en formato JSONL determinista",
+        kind: "decision",
+        tags: ["t3", "git"],
+        relatedFiles: ["src/keep.ts"],
+      },
+      db,
+      provider,
+    );
+
+    const out = exportEpisodes({ outPath: "docs/episodes.jsonl" }, db);
+    expect(out.exportedCount).toBe(1);
+    const jsonl = readFileSync(join(dir, "docs", "episodes.jsonl"), "utf8").trim();
+    expect(jsonl).toContain(rec.id);
+    expect(jsonl).toContain("nexo-palace.episode.v1");
+
+    // Reimportar sobre la misma BD es idempotente
+    const skipRes = await importEpisodes({ inPath: "docs/episodes.jsonl" }, db, provider);
+    expect(skipRes.importedCount).toBe(0);
+    expect(skipRes.skippedCount).toBe(1);
+    expect(skipRes.errors).toEqual([]);
+
+    // Simular clonado con BD vacía (dry-run y real)
+    db.prepare("DELETE FROM episodes").run();
+    db.prepare("DELETE FROM nodes WHERE type = 'decision'").run();
+
+    const dryRes = await importEpisodes({ inPath: "docs/episodes.jsonl", dryRun: true }, db, provider);
+    expect(dryRes.importedCount).toBe(1);
+    expect(db.prepare("SELECT COUNT(*) as c FROM episodes").get()).toEqual({ c: 0 });
+
+    const realRes = await importEpisodes({ inPath: "docs/episodes.jsonl" }, db, provider);
+    expect(realRes.importedCount).toBe(1);
+    expect(realRes.skippedCount).toBe(0);
+    expect(realRes.importedIds).toEqual([rec.id]);
+    expect(db.prepare("SELECT COUNT(*) as c FROM episodes").get()).toEqual({ c: 1 });
   });
 });

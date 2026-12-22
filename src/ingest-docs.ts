@@ -108,6 +108,20 @@ export async function ingestDocuments(
     parsed: ReturnType<typeof parseMarkdown>;
   }
 
+  const isTasteFilePath = (relPath: string): boolean => {
+    const fileName = relPath.split("/").pop()?.toLowerCase() ?? "";
+    if (
+      fileName === "contributing.md" ||
+      fileName === "contributing.en.md" ||
+      fileName === "contributing.es.md"
+    ) {
+      return true;
+    }
+    return config.tasteDirs.some(
+      (entry) => relPath === entry || relPath.startsWith(`${entry}/`),
+    );
+  };
+
   const parsedFiles: ParsedFile[] = [];
   for (const absPath of files) {
     const relPath = repoRelative(absPath);
@@ -117,11 +131,7 @@ export async function ingestDocuments(
       parsedFiles.push({
         absPath,
         relPath,
-        nodeType: config.tasteDirs.some(
-          (entry) => relPath === entry || relPath.startsWith(`${entry}/`),
-        )
-          ? "taste"
-          : "doc",
+        nodeType: isTasteFilePath(relPath) ? "taste" : "doc",
         raw,
         parsed,
       });
@@ -301,6 +311,7 @@ export async function ingestDocuments(
         targetId: reqNodeId,
         relation: "contains",
         confidence: 1,
+        origin: "extracted",
         meta: { headerPath: firstSection?.headerPath ?? null },
       });
     }
@@ -428,6 +439,7 @@ export async function ingestDocuments(
         targetId: target.id,
         relation: "references",
         confidence: 1,
+        origin: "extracted",
         meta: { via: "decision" },
       });
     }

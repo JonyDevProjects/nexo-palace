@@ -24,6 +24,10 @@ export type TraceEntry = TraceNode & {
   distance: number;
   /** Cómo se detectó la relación (p. ej. `import`, `comment`, `path-mention`). */
   via?: string;
+  /** Grado de confianza de la arista (0.0–1.0). */
+  confidence?: number;
+  /** Origen de la arista: explícita (`extracted`) o heurística (`inferred`). */
+  origin?: "extracted" | "inferred";
 };
 
 /** Resultado del trazado. */
@@ -144,6 +148,8 @@ export function traceEntity(entity: string, depth = 1, db: Db = openDb()): Trace
     source_id: string;
     target_id: string;
     relation: string;
+    confidence: number | null;
+    origin: string | null;
     meta: string | null;
   }> = [];
 
@@ -153,13 +159,15 @@ export function traceEntity(entity: string, depth = 1, db: Db = openDb()): Trace
     const placeholders = frontier.map(() => "?").join(",");
     const rows = db
       .prepare(
-        `SELECT source_id, target_id, relation, meta FROM edges
+        `SELECT source_id, target_id, relation, confidence, origin, meta FROM edges
          WHERE source_id IN (${placeholders}) OR target_id IN (${placeholders})`,
       )
       .all(...frontier, ...frontier) as Array<{
       source_id: string;
       target_id: string;
       relation: string;
+      confidence: number | null;
+      origin: string | null;
       meta: string | null;
     }>;
     edgeRows.push(...rows);
@@ -206,11 +214,23 @@ export function traceEntity(entity: string, depth = 1, db: Db = openDb()): Trace
     }
   };
 
+  /** Normaliza el origen de la arista. */
+  const normalizeOrigin = (raw: string | null | undefined): "extracted" | "inferred" =>
+    raw === "inferred" ? "inferred" : "extracted";
+
   /**
    * Añade un nodo a la lista que le corresponde por su tipo.
    * Si el nodo ya estaba, se conserva la distancia menor (la más relevante).
    */
-  const classify = (row: NodeRow, relation: string, distance: number, outgoing: boolean, via?: string): void => {
+  const classify = (
+    row: NodeRow,
+    relation: string,
+    distance: number,
+    outgoing: boolean,
+    via?: string,
+    confidence?: number,
+    origin?: "extracted" | "inferred",
+  ): void => {
     const listFor = (): TraceEntry[] | null => {
       switch (row.type) {
         case "requirement":
@@ -248,6 +268,8 @@ export function traceEntity(entity: string, depth = 1, db: Db = openDb()): Trace
       relation,
       distance,
       ...(via ? { via } : {}),
+      ...(confidence !== undefined ? { confidence } : {}),
+      ...(origin ? { origin } : {}),
     });
   };
 
@@ -262,7 +284,10 @@ export function traceEntity(entity: string, depth = 1, db: Db = openDb()): Trace
   };
 
   /** Aristas directas agrupadas por vecino, con la mejor relación. */
-  const directEdges = new Map<string, { relation: string; outgoing: boolean; via?: string }>();
+  const directEdges = new Map<
+    string,
+    { relation: string; outgoing: boolean; via?: string; confidence: number; origin: "extracted" | "inferred" }
+  >();
 
   for (const edge of edgeRows) {
     const dSource = dist.get(edge.source_id);
@@ -270,6 +295,8 @@ export function traceEntity(entity: string, depth = 1, db: Db = openDb()): Trace
     if (dSource === undefined && dTarget === undefined) continue;
 
     const via = readVia(edge.meta);
+    const confidence = edge.confidence ?? 1;
+    const origin = normalizeOrigin(edge.origin);
     const isDirect = roots.has(edge.source_id) || roots.has(edge.target_id);
 
     if (isDirect) {
@@ -287,7 +314,7 @@ export function traceEntity(entity: string, depth = 1, db: Db = openDb()): Trace
       if (previous && RELATION_PRIORITY[previous.relation] >= RELATION_PRIORITY[edge.relation]) {
         continue;
       }
-      directEdges.set(key, { relation: edge.relation, outgoing, via });
+      directEdges.set(key, { relation: edge.relation, outgoing, via, confidence, origin });
       continue;
     }
 
@@ -299,18 +326,18 @@ export function traceEntity(entity: string, depth = 1, db: Db = openDb()): Trace
     switch (edge.relation) {
       case "tests":
         // `test --tests--> codigo`: el test valida el código.
-        if (source.type === "test") classify(target, edge.relation, (dSource ?? 0) + 1, false, via);
+        if (source.type === "test") classify(target, edge.relation, (dSource ?? 0) + 1, false, via, confidence, origin);
         break;
       case "implements":
         // `codigo --implements--> requisito`.
-        classify(target, edge.relation, (dSource ?? 0) + 1, false, via);
+        classify(target, edge.relation, (dSource ?? 0) + 1, false, via, confidence, origin);
         break;
       case "references":
         // `documento --references--> codigo`.
-        classify(source, edge.relation, (dTarget ?? 0) + 1, false, via);
+        classify(source, edge.relation, (dTarget ?? 0) + 1, false, via, confidence, origin);
         break;
       case "governed_by":
-        classify(source, edge.relation, (dTarget ?? 0) + 1, false, via);
+        classify(source, edge.relation, (dTarget ?? 0) + 1, false, via, confidence, origin);
         break;
       default:
         // `depends_on` transitivo y `contains` no aportan nada aquí: se omiten
@@ -324,7 +351,7 @@ export function traceEntity(entity: string, depth = 1, db: Db = openDb()): Trace
   for (const [otherId, info] of directEdges) {
     const other = fetchNode(otherId);
     if (!other) continue;
-    classify(other, info.relation, 1, info.outgoing, info.via);
+    classify(other, info.relation, 1, info.outgoing, info.via, info.confidence, info.origin);
   }
 
   const byDistance = (a: { distance: number }, b: { distance: number }): number =>
@@ -375,6 +402,8 @@ export interface PathHop {
   relation: string;
   direction: "outgoing" | "incoming";
   via?: string;
+  confidence?: number;
+  origin?: "extracted" | "inferred";
 }
 
 /** Resultado del camino más corto entre dos entidades. */
@@ -492,15 +521,19 @@ export function findPath(
     to: string;
     relation: string;
     direction: "outgoing" | "incoming";
+    confidence: number;
+    origin: "extracted" | "inferred";
     meta: string | null;
   }
 
   const allEdges = db
-    .prepare("SELECT source_id, target_id, relation, meta FROM edges")
+    .prepare("SELECT source_id, target_id, relation, confidence, origin, meta FROM edges")
     .all() as Array<{
     source_id: string;
     target_id: string;
     relation: string;
+    confidence: number | null;
+    origin: string | null;
     meta: string | null;
   }>;
 
@@ -515,16 +548,22 @@ export function findPath(
   };
 
   for (const e of allEdges) {
+    const confidence = e.confidence ?? 1;
+    const origin: "extracted" | "inferred" = e.origin === "inferred" ? "inferred" : "extracted";
     addAdj(e.source_id, {
       to: e.target_id,
       relation: e.relation,
       direction: "outgoing",
+      confidence,
+      origin,
       meta: e.meta,
     });
     addAdj(e.target_id, {
       to: e.source_id,
       relation: e.relation,
       direction: "incoming",
+      confidence,
+      origin,
       meta: e.meta,
     });
   }
@@ -588,6 +627,8 @@ export function findPath(
     to: string;
     relation: string;
     direction: "outgoing" | "incoming";
+    confidence: number;
+    origin: "extracted" | "inferred";
     meta: string | null;
   }> = [];
 
@@ -600,6 +641,8 @@ export function findPath(
       to: cursor,
       relation: step.edge.relation,
       direction: step.edge.direction,
+      confidence: step.edge.confidence,
+      origin: step.edge.origin,
       meta: step.edge.meta,
     });
     nodeIds.push(step.prev);
@@ -656,6 +699,8 @@ export function findPath(
       },
       relation: e.relation,
       direction: e.direction,
+      confidence: e.confidence,
+      origin: e.origin,
       ...(via ? { via } : {}),
     };
   });

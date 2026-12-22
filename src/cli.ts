@@ -28,7 +28,15 @@ import {
   type EmbeddingProvider,
 } from "./embedder.ts";
 import { detectDrift } from "./drift.ts";
-import { deleteMemories, EPISODE_KINDS, type EpisodeKind, pruneMemories, recordDecision } from "./episodes.ts";
+import {
+  deleteMemories,
+  EPISODE_KINDS,
+  type EpisodeKind,
+  exportEpisodes,
+  importEpisodes,
+  pruneMemories,
+  recordDecision,
+} from "./episodes.ts";
 import { runMap } from "./map.ts";
 import { search } from "./query.ts";
 import { findPath, traceEntity } from "./trace.ts";
@@ -103,6 +111,8 @@ function usage(): void {
       "  delete [--id <id>] [--tag <tag>] [--tags a,b] [--path <prefijo>] [--files x,y] [--dry-run]",
       "                                                                       Elimina memorias o decisiones selectivamente",
       "  prune [--older-than <duración>] [--missing-files] [--dry-run]        Poda memorias antiguas o con archivos inexistentes",
+      "  export [--out <file>]                                               Exporta episodios a JSONL versionable en Git (docs/episodes.jsonl)",
+      "  import [--in <file>] [--dry-run]                                    Importa episodios desde JSONL de forma idempotente",
       "  stats                                                               Estado del índice",
       "  bench [--mode quick|full] [--root <dir>] [--out <dir>]              Benchmark genérico agnóstico al proyecto",
       "  serve                                                               Servidor MCP por stdio",
@@ -495,6 +505,21 @@ async function main(): Promise<number> {
       );
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
       return 0;
+    }
+
+    case "export": {
+      const outPath = typeof flags.out === "string" ? flags.out : positional[1];
+      const result = exportEpisodes({ outPath }, db);
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      return 0;
+    }
+
+    case "import": {
+      const inPath = typeof flags.in === "string" ? flags.in : positional[1];
+      const dryRun = flags["dry-run"] === true;
+      const result = await importEpisodes({ inPath, dryRun }, db, dryRun ? undefined : queryProvider(db));
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      return result.errors.length > 0 ? 1 : 0;
     }
 
     case "stats": {

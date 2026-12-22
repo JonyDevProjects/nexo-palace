@@ -221,6 +221,25 @@ describe("agent-integration", () => {
     expect((statSync(join(dir, ".husky", "pre-push")).mode & 0o111) !== 0).toBe(true);
   });
 
+  it("installGitHooks añade guardarraíl pre-commit en repositorios Gitflow", () => {
+    const dir = makeTempDir();
+    spawnSync("git", ["init", "-b", "main"], { cwd: dir, encoding: "utf8" });
+    spawnSync("git", ["config", "user.email", "test@example.com"], { cwd: dir, encoding: "utf8" });
+    spawnSync("git", ["config", "user.name", "Test"], { cwd: dir, encoding: "utf8" });
+    writeFileSync(join(dir, "README.md"), "# demo\n", "utf8");
+    spawnSync("git", ["add", "README.md"], { cwd: dir, encoding: "utf8" });
+    spawnSync("git", ["commit", "-m", "init"], { cwd: dir, encoding: "utf8" });
+    spawnSync("git", ["branch", "develop"], { cwd: dir, encoding: "utf8" });
+
+    const results = installGitHooks(dir, { strict: true });
+    expect(results.some((r) => r.path === ".git/hooks/pre-commit")).toBe(true);
+
+    const preCommit = readFileSync(join(dir, ".git", "hooks", "pre-commit"), "utf8");
+    expect(preCommit).toContain("Guardarraíl Gitflow");
+    expect(preCommit).toContain("main|develop");
+    expect(preCommit).toContain("exit 1");
+  });
+
   it("dryRun simula cambios sin escribir archivos en disco", () => {
     const dir = makeTempDir();
     mkdirSync(join(dir, ".git", "hooks"), { recursive: true });

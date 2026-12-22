@@ -174,3 +174,8 @@
 * **Decisión:** Se creó src/herdr-runner.ts (isHerdrAvailable, estimateTokens, parseMeasuredTokens, createIsolatedEnv con git worktree/clone, runHerdrPrompt con pane split/agent start/trust prompt/agent prompt --wait/agent read/pane close en finally) y se integró en src/benchmark-harness.ts mediante buildFullBenchCases() (f1-architecture-query, f2-trace-entry, f3-path-explain) y runFullBench() con soporte --dry-run, --strict, --kind, --model, --effort, --keep-worktrees y fallback automático a modo quick cuando Herdr no está disponible. Validado con 156/156 tests unitarios, typecheck, build y bench --mode full --dry-run.
 * **Archivos relacionados:** src/herdr-runner.ts, src/benchmark-harness.ts, tests/unit/benchmark-harness.test.ts
 * **Episodio:** `decision:2026-12-21T17-15-45-916Z`
+### 2026-12-22 — t1, t3, gitflow, roadmap
+* **Contexto:** Próximo bump sobre feature/t1-t3-gitflow-governance: implementación de T1, T3 y Gobernanza Gitflow (Sección 4.6) junto con la instalación de la skill nexo-palace-benchmark.
+* **Decisión:** Se añadió origin ('extracted'|'inferred') y confidence en edges/trace/path (T1), exportEpisodes/importEpisodes JSONL idempotentes con CLI export/import (T3, default docs/episodes.jsonl), y gobernanza Gitflow (CONTRIBUTING*.md como taste, detectGitflow + sección en reglas/hooks pre-commit, y AVISO GITFLOW en instructions del servidor MCP).
+* **Archivos relacionados:** src/schema.sql, src/db.ts, src/trace.ts, src/episodes.ts, src/cli.ts, src/config.ts, src/ingest-docs.ts, src/agent-integration.ts, src/instructions.ts, src/server.ts
+* **Episodio:** `decision:2026-12-22T13-45-51-312Z`

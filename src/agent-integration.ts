@@ -7,6 +7,7 @@
  *   - Scripts npm en `package.json` (`palace:map`, `palace:drift`, `palace:stats`).
  *   - Git hooks seguros (`post-commit` con `map --best-effort` y `pre-push` con `drift`).
  */
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { TOOL_DOCS } from "./tool-catalog.ts";
@@ -151,12 +152,68 @@ export function detectHarnesses(projectRoot: string): HarnessId[] {
   return detected.length > 0 ? detected : ["antigravity", "cursor", "claude"];
 }
 
+export interface GitflowInfo {
+  isGitflow: boolean;
+  protectedBranches: string[];
+}
+
+/**
+ * Detecta si el repositorio utiliza Gitflow (ramas `develop` y `main`/`master`).
+ */
+export function detectGitflow(projectRoot: string): GitflowInfo {
+  if (!existsSync(join(projectRoot, ".git"))) {
+    return { isGitflow: false, protectedBranches: [] };
+  }
+
+  const runGit = (args: string[]): string | null => {
+    try {
+      return execFileSync("git", args, {
+        cwd: projectRoot,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      }).trim();
+    } catch {
+      return null;
+    }
+  };
+
+  const branchesRaw = runGit(["branch", "-a", "--format=%(refname:short)"]);
+  if (!branchesRaw) {
+    return { isGitflow: false, protectedBranches: [] };
+  }
+
+  const names = new Set(
+    branchesRaw
+      .split(/\r?\n/)
+      .map((line) => line.trim().replace(/^origin\//, ""))
+      .filter(Boolean),
+  );
+
+  const hasDevelop = names.has("develop");
+  const hasMain = names.has("main");
+  const hasMaster = names.has("master");
+  const protectedBranches: string[] = [];
+  if (hasMain) protectedBranches.push("main");
+  if (hasMaster) protectedBranches.push("master");
+  if (hasDevelop) protectedBranches.push("develop");
+
+  return {
+    isGitflow: hasDevelop && (hasMain || hasMaster),
+    protectedBranches,
+  };
+}
+
 /** Genera la directiva de protocolo de memoria activa de Nexo-Palace. */
-export function buildAgentProtocolMarkdown(projectName: string, palaceCommand = "nxpl"): string {
+export function buildAgentProtocolMarkdown(
+  projectName: string,
+  palaceCommand = "nxpl",
+  options: { gitflow?: GitflowInfo } = {},
+): string {
   const explorationDocs = TOOL_DOCS.filter((d) => d.phase === 1 || d.phase === 2);
   const lifecycleDocs = TOOL_DOCS.filter((d) => d.phase === 3);
+  const gitflow = options.gitflow;
 
-  return [
+  const lines = [
     `# Memoria Activa del Proyecto (${projectName}) — Nexo-Palace`,
     "",
     "Este repositorio cuenta con el servidor MCP `nexo-palace` (índice híbrido semántico + léxico y grafo de trazabilidad).",
@@ -170,25 +227,46 @@ export function buildAgentProtocolMarkdown(projectName: string, palaceCommand = 
     ...lifecycleDocs.map((d) => `- **${d.intent}:** ${d.guidance}`),
     "- **Pre-Response Gate (*Definition of Done*):** antes de entregar la respuesta final, si durante la sesión investigaste una causa raíz, descubriste un workaround o restricción no obvia, acordaste una convención o tomaste una decisión técnica/de arquitectura (incluso sin editar código), invoca `memory_record_decision` (`kind`: `decision` | `finding` | `workaround` | `convention`); si editaste archivos, ejecuta `memory_map`. Regla anti-ruido: no registres consultas triviales de solo lectura sin hallazgo nuevo.",
     `- **Respaldo CLI:** \`${palaceCommand} decide --kind <decision|finding|workaround|convention> --context "<ctx>" --decision "<res>"\`, \`${palaceCommand} map\`, \`${palaceCommand} drift --dry-run\` y \`${palaceCommand} sync-session\`.`,
-    "",
-  ].join("\n");
+  ];
+
+  if (gitflow?.isGitflow) {
+    const protectedList = gitflow.protectedBranches.map((b) => `\`${b}\``).join(" / ");
+    lines.push(
+      "",
+      "## 3. Gobernanza Gitflow",
+      `- Este repositorio usa Gitflow (ramas protegidas: ${protectedList}).`,
+      "- **NO edites ni hagas commits directamente en `develop`, `main` o `master`.** Crea siempre una rama `feature/<nombre>` o `fix/<nombre>` antes de modificar código.",
+      "- Verifica la rama activa (`git branch --show-current` o `memory_status`) antes de empezar cambios.",
+    );
+  }
+
+  lines.push("");
+  return lines.join("\n");
 }
 
 /** Genera la regla `.mdc` de Cursor con `alwaysApply: true`. */
-export function buildCursorRuleMdc(projectName: string, palaceCommand = "nxpl"): string {
+export function buildCursorRuleMdc(
+  projectName: string,
+  palaceCommand = "nxpl",
+  options: { gitflow?: GitflowInfo } = {},
+): string {
   return [
     "---",
     `description: Protocolo obligatorio de memoria activa con Nexo-Palace MCP para ${projectName}`,
     "alwaysApply: true",
     "---",
     "",
-    buildAgentProtocolMarkdown(projectName, palaceCommand).trimEnd(),
+    buildAgentProtocolMarkdown(projectName, palaceCommand, options).trimEnd(),
     "",
   ].join("\n");
 }
 
 /** Genera el `SKILL.md` para descubrimiento progresivo en Antigravity / agentes compatibles. */
-function buildAntigravitySkillMd(projectName: string, palaceCommand = "nxpl"): string {
+function buildAntigravitySkillMd(
+  projectName: string,
+  palaceCommand = "nxpl",
+  options: { gitflow?: GitflowInfo } = {},
+): string {
   return [
     "---",
     "name: nexo-palace",
@@ -197,7 +275,7 @@ function buildAntigravitySkillMd(projectName: string, palaceCommand = "nxpl"): s
     "  Use BEFORE mass grep/file reads and AFTER code edits to keep memory synchronized.",
     "---",
     "",
-    buildAgentProtocolMarkdown(projectName, palaceCommand).trimEnd(),
+    buildAgentProtocolMarkdown(projectName, palaceCommand, options).trimEnd(),
     "",
   ].join("\n");
 }
@@ -527,10 +605,34 @@ export function installGitHooks(
     formatGitHookCommand(cmd, driftArgs),
   ].join("\n");
 
+  const gitflow = detectGitflow(projectRoot);
   const entries: Array<{ name: string; block: string }> = [
     { name: "post-commit", block: postCommitBlock },
     { name: "pre-push", block: prePushBlock },
   ];
+
+  if (gitflow.isGitflow) {
+    const protectedPattern = gitflow.protectedBranches.join("|");
+    const preCommitAction = options.strict
+      ? [
+          `  echo "[nexo-palace] Commit bloqueado: estás en la rama protegida '$BRANCH'." >&2`,
+          `  echo "[nexo-palace] Crea una rama feature/<nombre> o fix/<nombre> antes de commitear." >&2`,
+          "  exit 1",
+        ]
+      : [
+          `  echo "[nexo-palace] Aviso Gitflow: estás commiteando directamente en '$BRANCH'. Se recomienda usar feature/<nombre> o fix/<nombre>." >&2`,
+        ];
+    const preCommitBlock = [
+      "# Guardarraíl Gitflow para evitar commits directos en ramas protegidas",
+      `BRANCH="$(git symbolic-ref --short HEAD 2>/dev/null || true)"`,
+      `case "$BRANCH" in`,
+      `  ${protectedPattern})`,
+      ...preCommitAction,
+      "  ;;",
+      "esac",
+    ].join("\n");
+    entries.unshift({ name: "pre-commit", block: preCommitBlock });
+  }
 
   const results: FileChangeEntry[] = [];
   for (const { name, block } of entries) {
@@ -586,7 +688,8 @@ export function initAgentIntegration(
       : detectHarnesses(projectRoot);
 
   const changes: FileChangeEntry[] = [];
-  const protocolMd = buildAgentProtocolMarkdown(projectName, palaceCommand);
+  const gitflow = detectGitflow(projectRoot);
+  const protocolMd = buildAgentProtocolMarkdown(projectName, palaceCommand, { gitflow });
 
   for (const harness of harnesses) {
     switch (harness) {
@@ -648,7 +751,7 @@ export function initAgentIntegration(
           writeTextIfChanged(
             join(pluginDir, "skills", "nexo-palace", "SKILL.md"),
             `${pluginRel}/skills/nexo-palace/SKILL.md`,
-            buildAntigravitySkillMd(projectName, palaceCommand),
+            buildAntigravitySkillMd(projectName, palaceCommand, { gitflow }),
             "plugin",
             dryRun,
           ),
@@ -682,7 +785,7 @@ export function initAgentIntegration(
           writeTextIfChanged(
             join(projectRoot, ".cursor", "rules", "nexo-palace.mdc"),
             ".cursor/rules/nexo-palace.mdc",
-            buildCursorRuleMdc(projectName, palaceCommand),
+            buildCursorRuleMdc(projectName, palaceCommand, { gitflow }),
             "rule",
             dryRun,
           ),

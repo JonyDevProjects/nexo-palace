@@ -250,11 +250,15 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
     ? "del proyecto activo"
     : `del proyecto ${ctx.config.projectName}`;
 
+  const activeBranch = isUnsafeWorkspaceRoot(ctx.config.root)
+    ? null
+    : projectRuntimeStatus(ctx.config.root).git?.branch ?? null;
+
   const server = new McpServer(
     { name: "nexo-palace", version: PACKAGE_VERSION },
     {
       capabilities: { tools: {}, prompts: {} },
-      instructions: buildServerInstructions(enabled, projectLabel),
+      instructions: buildServerInstructions(enabled, projectLabel, { activeBranch }),
     },
   );
 

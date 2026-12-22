@@ -256,12 +256,22 @@ describe("installBenchmarks", () => {
     mkdirSync(benchTestDir, { recursive: true });
 
     const report1 = installBenchmarks(benchTestDir);
-    expect(report1.filesCreated).toBe(2);
+    expect(report1.filesCreated).toBe(3);
 
     const defaultsPath = join(benchTestDir, ".agents/plugins/nexo-palace/benchmarks/bench-defaults.json");
     const readmePath = join(benchTestDir, ".agents/plugins/nexo-palace/benchmarks/README.md");
+    const skillPath = join(
+      benchTestDir,
+      ".agents/plugins/nexo-palace/skills/nexo-palace-benchmark/SKILL.md",
+    );
     expect(existsSync(defaultsPath)).toBe(true);
     expect(existsSync(readmePath)).toBe(true);
+    expect(existsSync(skillPath)).toBe(true);
+
+    const skillContent = readFileSync(skillPath, "utf8");
+    expect(skillContent).toContain("name: nexo-palace-benchmark");
+    expect(skillContent).toContain("COMPARISON.md");
+    expect(skillContent).toContain("--mode full");
 
     const defaultsContent = JSON.parse(readFileSync(defaultsPath, "utf8"));
     expect(defaultsContent.defaultCases).toEqual(ALL_CASE_IDS);
