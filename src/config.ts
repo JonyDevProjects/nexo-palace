@@ -264,6 +264,9 @@ const DECISION_DIRS = [
 const HARNESS_TASTE_FILES = [
   "CLAUDE.md",
   "GEMINI.md",
+  "CONTRIBUTING.md",
+  "CONTRIBUTING.en.md",
+  "CONTRIBUTING.es.md",
   ".cursorrules",
   ".github/copilot-instructions.md",
 ];

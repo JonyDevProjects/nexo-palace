@@ -19,6 +19,8 @@
  *
  * El mismo motor se expone como servidor MCP en `server.ts`.
  */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { closeDb, computeIndexStaleness, indexProvider, indexStats, openDb, projectRuntimeStatus } from "./db.ts";
 import { getConfig, initProject, loadEnv, OFFLINE_EMBEDDING_DIM } from "./config.ts";
 import {
@@ -28,7 +30,16 @@ import {
   type EmbeddingProvider,
 } from "./embedder.ts";
 import { detectDrift } from "./drift.ts";
-import { deleteMemories, EPISODE_KINDS, type EpisodeKind, pruneMemories, recordDecision } from "./episodes.ts";
+import {
+  DEFAULT_EPISODES_EXPORT_FILE,
+  deleteMemories,
+  EPISODE_KINDS,
+  type EpisodeKind,
+  exportEpisodes,
+  importEpisodes,
+  pruneMemories,
+  recordDecision,
+} from "./episodes.ts";
 import { runMap } from "./map.ts";
 import { search } from "./query.ts";
 import { findPath, traceEntity } from "./trace.ts";
@@ -103,6 +114,8 @@ function usage(): void {
       "  delete [--id <id>] [--tag <tag>] [--tags a,b] [--path <prefijo>] [--files x,y] [--dry-run]",
       "                                                                       Elimina memorias o decisiones selectivamente",
       "  prune [--older-than <duración>] [--missing-files] [--dry-run]        Poda memorias antiguas o con archivos inexistentes",
+      "  export [--out <file>] [--include-docs]                              Exporta episodios a JSONL versionable en Git (docs/episodes.jsonl)",
+      "  import [--in <file>] [--dry-run]                                    Importa episodios desde JSONL de forma idempotente",
       "  stats                                                               Estado del índice",
       "  bench [--mode quick|full] [--root <dir>] [--out <dir>]              Benchmark genérico agnóstico al proyecto",
       "  serve                                                               Servidor MCP por stdio",
@@ -440,7 +453,28 @@ async function main(): Promise<number> {
         mapSkipped = res.skipped;
       }
 
-      const afterStats = mapped ? indexStats(db) : beforeStats;
+      let episodesSync: {
+        importedCount: number;
+        skippedCount: number;
+        unresolvedFiles: number;
+        errors: string[];
+      } | null = null;
+      const episodesPath = join(root, DEFAULT_EPISODES_EXPORT_FILE);
+      if (existsSync(episodesPath)) {
+        const imp = await importEpisodes(
+          { inPath: DEFAULT_EPISODES_EXPORT_FILE },
+          db,
+          queryProvider(db),
+        );
+        episodesSync = {
+          importedCount: imp.importedCount,
+          skippedCount: imp.skippedCount,
+          unresolvedFiles: imp.unresolvedFiles.length,
+          errors: imp.errors,
+        };
+      }
+
+      const afterStats = mapped || (episodesSync?.importedCount ?? 0) > 0 ? indexStats(db) : beforeStats;
       const drift = detectDrift({ mark: false }, db);
       process.stdout.write(
         `${JSON.stringify(
@@ -449,6 +483,7 @@ async function main(): Promise<number> {
             stalenessBefore: staleness,
             mapped,
             mapSkipped,
+            episodesSync,
             recentDecisions: afterStats.recentDecisions,
             driftEvents: drift.events.length,
             indexedAt: afterStats.indexedAt,
@@ -495,6 +530,22 @@ async function main(): Promise<number> {
       );
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
       return 0;
+    }
+
+    case "export": {
+      const outPath = typeof flags.out === "string" ? flags.out : positional[1];
+      const includeDocs = flags["include-docs"] === true;
+      const result = exportEpisodes({ outPath, includeDocs }, db);
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      return 0;
+    }
+
+    case "import": {
+      const inPath = typeof flags.in === "string" ? flags.in : positional[1];
+      const dryRun = flags["dry-run"] === true;
+      const result = await importEpisodes({ inPath, dryRun }, db, dryRun ? undefined : queryProvider(db));
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      return result.errors.length > 0 ? 1 : 0;
     }
 
     case "stats": {

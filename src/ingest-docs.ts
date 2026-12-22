@@ -108,6 +108,20 @@ export async function ingestDocuments(
     parsed: ReturnType<typeof parseMarkdown>;
   }
 
+  const isTasteFilePath = (relPath: string): boolean => {
+    const fileName = relPath.split("/").pop()?.toLowerCase() ?? "";
+    if (
+      fileName === "contributing.md" ||
+      fileName === "contributing.en.md" ||
+      fileName === "contributing.es.md"
+    ) {
+      return true;
+    }
+    return config.tasteDirs.some(
+      (entry) => relPath === entry || relPath.startsWith(`${entry}/`),
+    );
+  };
+
   const parsedFiles: ParsedFile[] = [];
   for (const absPath of files) {
     const relPath = repoRelative(absPath);
@@ -117,11 +131,7 @@ export async function ingestDocuments(
       parsedFiles.push({
         absPath,
         relPath,
-        nodeType: config.tasteDirs.some(
-          (entry) => relPath === entry || relPath.startsWith(`${entry}/`),
-        )
-          ? "taste"
-          : "doc",
+        nodeType: isTasteFilePath(relPath) ? "taste" : "doc",
         raw,
         parsed,
       });
@@ -301,6 +311,7 @@ export async function ingestDocuments(
         targetId: reqNodeId,
         relation: "contains",
         confidence: 1,
+        origin: "extracted",
         meta: { headerPath: firstSection?.headerPath ?? null },
       });
     }
@@ -368,6 +379,15 @@ export async function ingestDocuments(
       if (exists) continue;
     }
 
+    const kind = decision.kind ?? "decision";
+    const kindLabels: Record<string, string> = {
+      decision: "Decisión",
+      finding: "Hallazgo",
+      workaround: "Workaround",
+      convention: "Convención",
+    };
+    const label = kindLabels[kind] ?? "Decisión";
+
     upsertNode(db, {
       id: decision.id,
       type: "decision",
@@ -375,7 +395,12 @@ export async function ingestDocuments(
       name: decision.title.slice(0, 80),
       status: "accepted",
       title: decision.title.slice(0, 120),
-      meta: { context: decision.context, tags: decision.tags, relatedFiles: decision.relatedFiles },
+      meta: {
+        context: decision.context,
+        ...(kind !== "decision" ? { kind } : {}),
+        tags: decision.tags,
+        relatedFiles: decision.relatedFiles,
+      },
       updatedAt: resolveDecisionTimestamp(decision),
     });
 
@@ -383,11 +408,11 @@ export async function ingestDocuments(
     // El formato es el mismo que escribe `memory_record_decision`, para que
     // una decisión reconstruida y una recién registrada se comporten igual.
     const content = [
-      `## Decisión ${decision.date} — ${decision.tags.join(", ") || "general"}`,
+      `## ${label} ${decision.date} — ${decision.tags.join(", ") || "general"}`,
       "",
       `**Contexto:** ${decision.context}`,
       "",
-      `**Decisión:** ${decision.title}`,
+      `**${label}:** ${decision.title}`,
       decision.relatedFiles.length > 0
         ? `\n**Archivos relacionados:** ${decision.relatedFiles.join(", ")}`
         : "",
@@ -402,7 +427,7 @@ export async function ingestDocuments(
         nodeId: decision.id,
         seq: 0,
         content,
-        headerPath: "Decisión registrada",
+        headerPath: `${label} registrada`,
         requirementIds: [],
         contentHash: hashOf(content),
       },
@@ -428,6 +453,7 @@ export async function ingestDocuments(
         targetId: target.id,
         relation: "references",
         confidence: 1,
+        origin: "extracted",
         meta: { via: "decision" },
       });
     }
@@ -457,6 +483,8 @@ interface ParsedDecision {
   id: string;
   /** Identificador del episodio, si el bloque lo declara. */
   episodeId: string | null;
+  /** Clasificación del episodio (`decision`, `finding`, `workaround`, `convention`). */
+  kind?: string;
   /** Ruta del fichero donde vive la decisión. */
   path: string;
   /** Título de la decisión. */
@@ -521,6 +549,7 @@ function hashOf(text: string): string {
 interface RawADR {
   title: string;
   context: string;
+  kind?: string;
   status?: string;
   tags: string[];
   relatedFiles: string[];
@@ -576,6 +605,7 @@ function parseAsDecisions(
       decisions.push({
         id: episodeId ?? epochId,
         episodeId,
+        kind: adr.kind,
         path: file.relPath,
         title: adr.title,
         context: adr.context,
@@ -608,7 +638,18 @@ function extractADRsFromContent(raw: string, relPath: string): RawADR[] {
       const tagPart = header.split("—")[1]?.trim() ?? "";
 
       const contextMatch = /\*\*Contexto:\*\*\s*(.+)/.exec(block)?.[1]?.trim();
-      const titleMatch = /\*\*Decisi[oó]n:\*\*\s*(.+)/.exec(block)?.[1]?.trim();
+      const bodyMatch =
+        /\*\*(?:Decisi[oó]n|Hallazgo|Workaround|Convenci[oó]n):\*\*\s*(.+)/.exec(block);
+      const titleMatch = bodyMatch?.[1]?.trim();
+      const explicitKind = /\*\*Tipo:\*\*\s*`([^`]+)`/.exec(block)?.[1]?.trim();
+      const inferredKind = block.includes("**Hallazgo:**")
+        ? "finding"
+        : block.includes("**Workaround:**")
+          ? "workaround"
+          : /\*\*Convenci[oó]n:\*\*/.test(block)
+            ? "convention"
+            : "decision";
+      const kind = explicitKind || inferredKind;
       const relatedMatch = /\*\*Archivos relacionados:\*\*\s*(.+)/.exec(block)?.[1];
       const episodeId = extractEpisodeId(block);
 
@@ -617,6 +658,7 @@ function extractADRsFromContent(raw: string, relPath: string): RawADR[] {
       results.push({
         title: titleMatch || "Sin título",
         context: contextMatch || "",
+        kind,
         date: date.trim(),
         tags: tagPart.split(",").map((t) => t.trim()).filter(Boolean),
         relatedFiles: relatedMatch

@@ -117,6 +117,7 @@ export async function recordDecision(
       targetId: target.id,
       relation: "references",
       confidence: 1,
+      origin: "extracted",
       meta: { via: "decision" },
     });
   }
@@ -527,5 +528,404 @@ export function pruneMemories(
     deletedIds,
     reasons,
     updatedTasteFile,
+  };
+}
+
+// =============================================================================
+// Exportación / Importación Git-friendly (T3)
+// =============================================================================
+
+export const EPISODE_EXPORT_SCHEMA = "nexo-palace.episode.v1";
+export const DEFAULT_EPISODES_EXPORT_FILE = "docs/episodes.jsonl";
+
+/** Registro serializado en formato JSONL para compartir en Git. */
+export interface ExportedEpisode {
+  schema: string;
+  id: string;
+  createdAt: string;
+  kind: EpisodeKind;
+  source: string;
+  context: string;
+  decision: string;
+  tags: string[];
+  relatedFiles: string[];
+}
+
+export interface ExportEpisodesResult {
+  outPath: string;
+  exportedCount: number;
+  includedDocsCount: number;
+}
+
+export interface UnresolvedEpisodeFile {
+  id: string;
+  path: string;
+}
+
+export interface ImportEpisodesResult {
+  inPath: string;
+  dryRun: boolean;
+  totalLines: number;
+  importedCount: number;
+  skippedCount: number;
+  importedIds: string[];
+  unresolvedFiles: UnresolvedEpisodeFile[];
+  errors: string[];
+}
+
+/**
+ * Reconcilia aristas `references` para todos los episodios cuyos `relatedFiles`
+ * existen ahora en `nodes`. Garantiza que `nxpl map` y `nxpl import` sean
+ * conmutativos incluso si se importó antes de mapear código nuevo.
+ */
+export function reconcileEpisodeEdges(db: Db = openDb()): number {
+  const rows = db
+    .prepare(
+      `SELECT e.id, n.meta AS node_meta
+       FROM episodes e
+       JOIN nodes n ON n.id = e.id`,
+    )
+    .all() as Array<{ id: string; node_meta: string | null }>;
+
+  let linked = 0;
+  for (const row of rows) {
+    const meta = parseNodeMeta(row.node_meta);
+    const relatedFiles = Array.isArray(meta.relatedFiles) ? meta.relatedFiles : [];
+    for (const related of relatedFiles) {
+      if (typeof related !== "string" || !related.trim()) continue;
+      const clean = related.replace(/^\.\//, "");
+      const target = db.prepare("SELECT id FROM nodes WHERE path = ?").get(clean) as
+        | { id: string }
+        | undefined;
+      if (!target) continue;
+      upsertEdge(db, {
+        sourceId: row.id,
+        targetId: target.id,
+        relation: "references",
+        confidence: 1,
+        origin: "extracted",
+        meta: { via: "decision" },
+      });
+      linked++;
+    }
+  }
+  return linked;
+}
+
+/** Extrae el texto completo de un chunk de decisión reconstruido desde Markdown. */
+function extractFullDecisionText(chunkContent: string | null | undefined): string | null {
+  if (!chunkContent) return null;
+  const match = /\*\*(?:Decisi[oó]n|Hallazgo|Workaround|Convenci[oó]n):\*\*\s*(.+)/.exec(
+    chunkContent,
+  );
+  return match?.[1]?.trim() || null;
+}
+
+/**
+ * Exporta los episodios registrados en la tabla `episodes` a un archivo JSONL
+ * determinista (ordenado por `created_at ASC, id ASC`) versionable en Git.
+ * Con `includeDocs: true`, también incluye decisiones históricas que solo viven
+ * en `nodes` (reconstruidas desde `docs/decisions.md` sin fila en `episodes`).
+ */
+export function exportEpisodes(
+  options: { outPath?: string; includeDocs?: boolean } = {},
+  db: Db = openDb(),
+): ExportEpisodesResult {
+  const root = projectRoot();
+  const relOrAbs = options.outPath?.trim() || DEFAULT_EPISODES_EXPORT_FILE;
+  const fullPath = relOrAbs.startsWith("/") ? relOrAbs : join(root, relOrAbs);
+
+  const rows = db
+    .prepare(
+      `SELECT e.id, e.created_at, e.context, e.decision, e.tags, e.source, n.meta AS node_meta
+       FROM episodes e
+       LEFT JOIN nodes n ON n.id = e.id
+       ORDER BY e.created_at ASC, e.id ASC`,
+    )
+    .all() as Array<{
+    id: string;
+    created_at: string;
+    context: string;
+    decision: string;
+    tags: string | null;
+    source: string | null;
+    node_meta: string | null;
+  }>;
+
+  const records: ExportedEpisode[] = [];
+  const seenIds = new Set<string>();
+
+  for (const row of rows) {
+    seenIds.add(row.id);
+    let kind: EpisodeKind = "decision";
+    let relatedFiles: string[] = [];
+    let metaTags: string[] | undefined;
+
+    if (row.node_meta) {
+      try {
+        const meta = JSON.parse(row.node_meta) as {
+          kind?: string;
+          relatedFiles?: string[];
+          tags?: string[];
+        };
+        if (meta.kind && (EPISODE_KINDS as readonly string[]).includes(meta.kind)) {
+          kind = meta.kind as EpisodeKind;
+        }
+        if (Array.isArray(meta.relatedFiles)) {
+          relatedFiles = meta.relatedFiles.filter((f): f is string => typeof f === "string");
+        }
+        if (Array.isArray(meta.tags)) {
+          metaTags = meta.tags.filter((t): t is string => typeof t === "string");
+        }
+      } catch {
+        // Ignorar meta malformado y usar valores de la tabla episodes.
+      }
+    }
+
+    const tags =
+      metaTags ??
+      (row.tags
+        ? row.tags
+            .split(",")
+            .map((t) => t.trim())
+            .filter(Boolean)
+        : []);
+
+    records.push({
+      schema: EPISODE_EXPORT_SCHEMA,
+      id: row.id,
+      createdAt: row.created_at,
+      kind,
+      source: row.source?.trim() || "mcp-agent",
+      context: row.context,
+      decision: row.decision,
+      tags,
+      relatedFiles,
+    });
+  }
+
+  let includedDocsCount = 0;
+  if (options.includeDocs) {
+    const docNodes = db
+      .prepare(
+        `SELECT n.id, n.title, n.name, n.updated_at, n.meta, c.content AS chunk_content
+         FROM nodes n
+         LEFT JOIN chunks c ON c.node_id = n.id AND c.seq = 0
+         WHERE n.type = 'decision'
+         ORDER BY COALESCE(n.updated_at, '') ASC, n.id ASC`,
+      )
+      .all() as Array<{
+      id: string;
+      title: string | null;
+      name: string;
+      updated_at: string | null;
+      meta: string | null;
+      chunk_content: string | null;
+    }>;
+
+    for (const node of docNodes) {
+      if (seenIds.has(node.id)) continue;
+      seenIds.add(node.id);
+
+      let kind: EpisodeKind = "decision";
+      let context = "";
+      let tags: string[] = [];
+      let relatedFiles: string[] = [];
+
+      if (node.meta) {
+        try {
+          const meta = JSON.parse(node.meta) as {
+            kind?: string;
+            context?: string;
+            tags?: string[];
+            relatedFiles?: string[];
+          };
+          if (meta.kind && (EPISODE_KINDS as readonly string[]).includes(meta.kind)) {
+            kind = meta.kind as EpisodeKind;
+          }
+          if (typeof meta.context === "string") context = meta.context;
+          if (Array.isArray(meta.tags)) {
+            tags = meta.tags.filter((t): t is string => typeof t === "string");
+          }
+          if (Array.isArray(meta.relatedFiles)) {
+            relatedFiles = meta.relatedFiles.filter((f): f is string => typeof f === "string");
+          }
+        } catch {
+          // Ignorar meta malformado.
+        }
+      }
+
+      const fullDecision =
+        extractFullDecisionText(node.chunk_content) ?? node.title ?? node.name;
+      const createdAt = node.updated_at ?? new Date().toISOString();
+
+      records.push({
+        schema: EPISODE_EXPORT_SCHEMA,
+        id: node.id,
+        createdAt,
+        kind,
+        source: "docs-backfill",
+        context,
+        decision: fullDecision,
+        tags,
+        relatedFiles,
+      });
+      includedDocsCount++;
+    }
+  }
+
+  records.sort(
+    (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+  );
+  const lines = records.map((record) => JSON.stringify(record));
+
+  mkdirSync(dirname(fullPath), { recursive: true });
+  writeFileSync(fullPath, lines.length > 0 ? `${lines.join("\n")}\n` : "", "utf8");
+
+  return {
+    outPath: relOrAbs,
+    exportedCount: lines.length,
+    includedDocsCount,
+  };
+}
+
+/**
+ * Importa episodios desde un archivo JSONL generado por `exportEpisodes`.
+ * Operación idempotente: omite cualquier `id` que ya exista en `episodes`.
+ */
+export async function importEpisodes(
+  options: { inPath?: string; dryRun?: boolean } = {},
+  db: Db = openDb(),
+  provider?: EmbeddingProvider,
+): Promise<ImportEpisodesResult> {
+  const root = projectRoot();
+  const relOrAbs = options.inPath?.trim() || DEFAULT_EPISODES_EXPORT_FILE;
+  const fullPath = relOrAbs.startsWith("/") ? relOrAbs : join(root, relOrAbs);
+  const dryRun = options.dryRun ?? false;
+
+  if (!existsSync(fullPath)) {
+    throw new Error(`No se encontró el archivo de episodios en '${fullPath}'.`);
+  }
+
+  const raw = readFileSync(fullPath, "utf8");
+  const lines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  const errors: string[] = [];
+  const importedIds: string[] = [];
+  const unresolvedFiles: UnresolvedEpisodeFile[] = [];
+  let skippedCount = 0;
+
+  let embedder: EmbeddingProvider | undefined = provider;
+
+  for (let i = 0; i < lines.length; i++) {
+    let parsed: Partial<ExportedEpisode>;
+    try {
+      parsed = JSON.parse(lines[i]) as Partial<ExportedEpisode>;
+    } catch (err) {
+      errors.push(`Línea ${i + 1}: JSON inválido (${(err as Error).message})`);
+      continue;
+    }
+
+    if (!parsed.id || !parsed.createdAt || !parsed.context || !parsed.decision) {
+      errors.push(`Línea ${i + 1}: faltan campos obligatorios (id, createdAt, context, decision).`);
+      continue;
+    }
+
+    const exists = db.prepare("SELECT 1 FROM episodes WHERE id = ?").get(parsed.id);
+    if (exists) {
+      skippedCount++;
+      continue;
+    }
+
+    const kind: EpisodeKind =
+      parsed.kind && (EPISODE_KINDS as readonly string[]).includes(parsed.kind)
+        ? parsed.kind
+        : "decision";
+    const source = parsed.source?.trim() || "import";
+    const tags = Array.isArray(parsed.tags)
+      ? parsed.tags.filter((t): t is string => typeof t === "string")
+      : [];
+    const relatedFiles = Array.isArray(parsed.relatedFiles)
+      ? parsed.relatedFiles.filter((f): f is string => typeof f === "string")
+      : [];
+    const label = KIND_LABELS[kind];
+
+    if (dryRun) {
+      importedIds.push(parsed.id);
+      continue;
+    }
+
+    db.prepare(
+      `INSERT INTO episodes (id, created_at, context, decision, tags, source)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).run(parsed.id, parsed.createdAt, parsed.context, parsed.decision, tags.join(","), source);
+
+    upsertNode(db, {
+      id: parsed.id,
+      type: "decision",
+      path: getConfig().decisionsFile,
+      name: parsed.decision.slice(0, 80),
+      status: "accepted",
+      title: parsed.decision.slice(0, 120),
+      meta: { context: parsed.context, kind, source, tags, relatedFiles },
+      updatedAt: parsed.createdAt,
+    });
+
+    for (const related of relatedFiles) {
+      const clean = related.replace(/^\.\//, "");
+      const target = db.prepare("SELECT id FROM nodes WHERE path = ?").get(clean) as
+        | { id: string }
+        | undefined;
+      if (!target) {
+        unresolvedFiles.push({ id: parsed.id, path: clean });
+        continue;
+      }
+      upsertEdge(db, {
+        sourceId: parsed.id,
+        targetId: target.id,
+        relation: "references",
+        confidence: 1,
+        origin: "extracted",
+        meta: { via: "decision" },
+      });
+    }
+
+    const content = [
+      `## ${label} ${parsed.createdAt.slice(0, 10)} — ${tags.join(", ") || "general"}`,
+      "",
+      `**Contexto:** ${parsed.context}`,
+      "",
+      `**${label}:** ${parsed.decision}`,
+      relatedFiles.length > 0 ? `\n**Archivos relacionados:** ${relatedFiles.join(", ")}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const chunkId = `chunk:${parsed.id}`;
+    replaceChunks(db, parsed.id, [
+      {
+        id: chunkId,
+        nodeId: parsed.id,
+        seq: 0,
+        content,
+        headerPath: `${label} registrada`,
+      },
+    ]);
+
+    if (!embedder) embedder = await createEmbeddingProvider();
+    const [vector] = await embedder.embed([content]);
+    if (vector) insertVector(db, chunkId, vector);
+
+    importedIds.push(parsed.id);
+  }
+
+  return {
+    inPath: relOrAbs,
+    dryRun,
+    totalLines: lines.length,
+    importedCount: importedIds.length,
+    skippedCount,
+    importedIds,
+    unresolvedFiles,
+    errors,
   };
 }

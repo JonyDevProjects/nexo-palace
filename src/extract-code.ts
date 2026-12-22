@@ -256,6 +256,7 @@ export async function extractCode(
         targetId: symNodeId,
         relation: "contains",
         confidence: 1,
+        origin: "extracted",
       });
 
       const symText = [
@@ -283,6 +284,7 @@ export async function extractCode(
           targetId: ensureRequirementNode(db, reqId, relPath),
           relation: "implements",
           confidence: 1,
+          origin: "extracted",
           meta: { via: "doc-comment" },
         });
         edgeCount++;
@@ -295,6 +297,7 @@ export async function extractCode(
           targetId: ensureRequirementNode(db, reqId, relPath),
           relation: "implements",
           confidence: 0.8,
+          origin: "extracted",
           meta: { via: "body-comment" },
         });
         edgeCount++;
@@ -314,6 +317,7 @@ export async function extractCode(
         targetId: ensureRequirementNode(db, reqId, relPath),
         relation: "implements",
         confidence: 0.8,
+        origin: "extracted",
         meta: { via: "file-header" },
       });
       edgeCount++;
@@ -331,6 +335,7 @@ export async function extractCode(
         targetId: `code:${targetRel}`,
         relation: "depends_on",
         confidence: 1,
+        origin: "extracted",
         meta: { via: "import" },
       });
       edgeCount++;
@@ -348,6 +353,7 @@ export async function extractCode(
         targetId: `code:${targetRel}`,
         relation: "tests",
         confidence: 1,
+        origin: "extracted",
         meta: { via: "import" },
       });
       edgeCount++;
@@ -369,7 +375,8 @@ export async function extractCode(
           sourceId: doc.id,
           targetId: `code:${path}`,
           relation: doc.id.startsWith("doc:") ? "references" : "governed_by",
-          confidence: 1,
+          confidence: 0.7,
+          origin: "inferred",
           meta: { via: "path-mention" },
         });
         edgeCount++;
