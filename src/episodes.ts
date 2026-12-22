@@ -554,6 +554,12 @@ export interface ExportedEpisode {
 export interface ExportEpisodesResult {
   outPath: string;
   exportedCount: number;
+  includedDocsCount: number;
+}
+
+export interface UnresolvedEpisodeFile {
+  id: string;
+  path: string;
 }
 
 export interface ImportEpisodesResult {
@@ -563,15 +569,66 @@ export interface ImportEpisodesResult {
   importedCount: number;
   skippedCount: number;
   importedIds: string[];
+  unresolvedFiles: UnresolvedEpisodeFile[];
   errors: string[];
+}
+
+/**
+ * Reconcilia aristas `references` para todos los episodios cuyos `relatedFiles`
+ * existen ahora en `nodes`. Garantiza que `nxpl map` y `nxpl import` sean
+ * conmutativos incluso si se importó antes de mapear código nuevo.
+ */
+export function reconcileEpisodeEdges(db: Db = openDb()): number {
+  const rows = db
+    .prepare(
+      `SELECT e.id, n.meta AS node_meta
+       FROM episodes e
+       JOIN nodes n ON n.id = e.id`,
+    )
+    .all() as Array<{ id: string; node_meta: string | null }>;
+
+  let linked = 0;
+  for (const row of rows) {
+    const meta = parseNodeMeta(row.node_meta);
+    const relatedFiles = Array.isArray(meta.relatedFiles) ? meta.relatedFiles : [];
+    for (const related of relatedFiles) {
+      if (typeof related !== "string" || !related.trim()) continue;
+      const clean = related.replace(/^\.\//, "");
+      const target = db.prepare("SELECT id FROM nodes WHERE path = ?").get(clean) as
+        | { id: string }
+        | undefined;
+      if (!target) continue;
+      upsertEdge(db, {
+        sourceId: row.id,
+        targetId: target.id,
+        relation: "references",
+        confidence: 1,
+        origin: "extracted",
+        meta: { via: "decision" },
+      });
+      linked++;
+    }
+  }
+  return linked;
+}
+
+/** Extrae el texto completo de un chunk de decisión reconstruido desde Markdown. */
+function extractFullDecisionText(chunkContent: string | null | undefined): string | null {
+  if (!chunkContent) return null;
+  const match = /\*\*(?:Decisi[oó]n|Hallazgo|Workaround|Convenci[oó]n):\*\*\s*(.+)/.exec(
+    chunkContent,
+  );
+  return match?.[1]?.trim() || null;
 }
 
 /**
  * Exporta los episodios registrados en la tabla `episodes` a un archivo JSONL
  * determinista (ordenado por `created_at ASC, id ASC`) versionable en Git.
+ * Con `includeDocs: true`, también incluye decisiones históricas que solo viven
+ * en `nodes` (reconstruidas desde `docs/decisions.md` sin fila en `episodes`).
  */
 export function exportEpisodes(
-  options: { outPath?: string } = {},
+  options: { outPath?: string; includeDocs?: boolean } = {},
   db: Db = openDb(),
 ): ExportEpisodesResult {
   const root = projectRoot();
@@ -595,8 +652,11 @@ export function exportEpisodes(
     node_meta: string | null;
   }>;
 
-  const lines: string[] = [];
+  const records: ExportedEpisode[] = [];
+  const seenIds = new Set<string>();
+
   for (const row of rows) {
+    seenIds.add(row.id);
     let kind: EpisodeKind = "decision";
     let relatedFiles: string[] = [];
     let metaTags: string[] | undefined;
@@ -631,7 +691,7 @@ export function exportEpisodes(
             .filter(Boolean)
         : []);
 
-    const record: ExportedEpisode = {
+    records.push({
       schema: EPISODE_EXPORT_SCHEMA,
       id: row.id,
       createdAt: row.created_at,
@@ -641,9 +701,83 @@ export function exportEpisodes(
       decision: row.decision,
       tags,
       relatedFiles,
-    };
-    lines.push(JSON.stringify(record));
+    });
   }
+
+  let includedDocsCount = 0;
+  if (options.includeDocs) {
+    const docNodes = db
+      .prepare(
+        `SELECT n.id, n.title, n.name, n.updated_at, n.meta, c.content AS chunk_content
+         FROM nodes n
+         LEFT JOIN chunks c ON c.node_id = n.id AND c.seq = 0
+         WHERE n.type = 'decision'
+         ORDER BY COALESCE(n.updated_at, '') ASC, n.id ASC`,
+      )
+      .all() as Array<{
+      id: string;
+      title: string | null;
+      name: string;
+      updated_at: string | null;
+      meta: string | null;
+      chunk_content: string | null;
+    }>;
+
+    for (const node of docNodes) {
+      if (seenIds.has(node.id)) continue;
+      seenIds.add(node.id);
+
+      let kind: EpisodeKind = "decision";
+      let context = "";
+      let tags: string[] = [];
+      let relatedFiles: string[] = [];
+
+      if (node.meta) {
+        try {
+          const meta = JSON.parse(node.meta) as {
+            kind?: string;
+            context?: string;
+            tags?: string[];
+            relatedFiles?: string[];
+          };
+          if (meta.kind && (EPISODE_KINDS as readonly string[]).includes(meta.kind)) {
+            kind = meta.kind as EpisodeKind;
+          }
+          if (typeof meta.context === "string") context = meta.context;
+          if (Array.isArray(meta.tags)) {
+            tags = meta.tags.filter((t): t is string => typeof t === "string");
+          }
+          if (Array.isArray(meta.relatedFiles)) {
+            relatedFiles = meta.relatedFiles.filter((f): f is string => typeof f === "string");
+          }
+        } catch {
+          // Ignorar meta malformado.
+        }
+      }
+
+      const fullDecision =
+        extractFullDecisionText(node.chunk_content) ?? node.title ?? node.name;
+      const createdAt = node.updated_at ?? new Date().toISOString();
+
+      records.push({
+        schema: EPISODE_EXPORT_SCHEMA,
+        id: node.id,
+        createdAt,
+        kind,
+        source: "docs-backfill",
+        context,
+        decision: fullDecision,
+        tags,
+        relatedFiles,
+      });
+      includedDocsCount++;
+    }
+  }
+
+  records.sort(
+    (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+  );
+  const lines = records.map((record) => JSON.stringify(record));
 
   mkdirSync(dirname(fullPath), { recursive: true });
   writeFileSync(fullPath, lines.length > 0 ? `${lines.join("\n")}\n` : "", "utf8");
@@ -651,6 +785,7 @@ export function exportEpisodes(
   return {
     outPath: relOrAbs,
     exportedCount: lines.length,
+    includedDocsCount,
   };
 }
 
@@ -676,6 +811,7 @@ export async function importEpisodes(
   const lines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0);
   const errors: string[] = [];
   const importedIds: string[] = [];
+  const unresolvedFiles: UnresolvedEpisodeFile[] = [];
   let skippedCount = 0;
 
   let embedder: EmbeddingProvider | undefined = provider;
@@ -739,7 +875,10 @@ export async function importEpisodes(
       const target = db.prepare("SELECT id FROM nodes WHERE path = ?").get(clean) as
         | { id: string }
         | undefined;
-      if (!target) continue;
+      if (!target) {
+        unresolvedFiles.push({ id: parsed.id, path: clean });
+        continue;
+      }
       upsertEdge(db, {
         sourceId: parsed.id,
         targetId: target.id,
@@ -786,6 +925,7 @@ export async function importEpisodes(
     importedCount: importedIds.length,
     skippedCount,
     importedIds,
+    unresolvedFiles,
     errors,
   };
 }

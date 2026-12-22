@@ -179,3 +179,9 @@
 * **Decisión:** Se añadió origin ('extracted'|'inferred') y confidence en edges/trace/path (T1), exportEpisodes/importEpisodes JSONL idempotentes con CLI export/import (T3, default docs/episodes.jsonl), y gobernanza Gitflow (CONTRIBUTING*.md como taste, detectGitflow + sección en reglas/hooks pre-commit, y AVISO GITFLOW en instructions del servidor MCP).
 * **Archivos relacionados:** src/schema.sql, src/db.ts, src/trace.ts, src/episodes.ts, src/cli.ts, src/config.ts, src/ingest-docs.ts, src/agent-integration.ts, src/instructions.ts, src/server.ts
 * **Episodio:** `decision:2026-12-22T13-45-51-312Z`
+### 2026-12-22 — t3, episodes, multi-dev, finding
+* **Tipo:** `finding`
+* **Contexto:** Investigación de casuísticas multi-dev tras probar T1/T3 en v0.7.0 (orden map/import y divergencia episodes vs docs/decisions.md).
+* **Hallazgo:** Tres causas raíz detectadas: (1) importEpisodes omite en silencio aristas references si relatedFiles no existe en nodes y runMap no reconcilia aristas desde la tabla episodes, haciendo map/import no conmutativos; (2) docs/decisions.md tiene 35 bloques (todos con Episodio ID) pero solo 13 están en la tabla episodes local (22 históricos reconstruidos solo en nodes); (3) extractADRsFromContent en src/ingest-docs.ts solo captura **Decisión:**, por lo que bloques finding/workaround/convention reconstruidos desde Markdown perderían su título ('Sin título').
+* **Archivos relacionados:** src/episodes.ts, src/ingest-docs.ts, src/map.ts
+* **Episodio:** `decision:2026-12-22T14-58-33-359Z`

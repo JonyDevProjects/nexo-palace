@@ -11,9 +11,11 @@ import {
   importEpisodes,
   parseDurationMs,
   pruneMemories,
+  reconcileEpisodeEdges,
   recordDecision,
 } from "../../src/episodes.ts";
 import { ingestDocuments } from "../../src/ingest-docs.ts";
+import { runMap } from "../../src/map.ts";
 
 describe("episodes: deleteMemories & pruneMemories", () => {
   const tempDirs: string[] = [];
@@ -234,6 +236,12 @@ describe("episodes: deleteMemories & pruneMemories", () => {
     const db = openDb(join(dir, ".nexo-palace", "memory.sqlite"));
     const provider = new OfflineEmbeddingProvider();
     ensureVecTable(db, provider.dim, provider.name);
+    upsertNode(db, {
+      id: "code:src/keep.ts",
+      type: "code",
+      path: "src/keep.ts",
+      name: "keep.ts",
+    });
 
     const rec = await recordDecision(
       {
@@ -271,6 +279,125 @@ describe("episodes: deleteMemories & pruneMemories", () => {
     expect(realRes.importedCount).toBe(1);
     expect(realRes.skippedCount).toBe(0);
     expect(realRes.importedIds).toEqual([rec.id]);
+    expect(realRes.unresolvedFiles).toEqual([]);
     expect(db.prepare("SELECT COUNT(*) as c FROM episodes").get()).toEqual({ c: 1 });
+  });
+
+  it("importEpisodes reporta unresolvedFiles y runMap reconcilia aristas (conmutatividad map/import)", async () => {
+    const dir = setupWorkspace();
+    const db = openDb(join(dir, ".nexo-palace", "memory.sqlite"));
+    const provider = new OfflineEmbeddingProvider();
+    ensureVecTable(db, provider.dim, provider.name);
+
+    // JSONL referencia un archivo nuevo que aún no existe en `nodes`
+    const epId = "decision:2026-12-22T10-00-00-000Z";
+    writeFileSync(
+      join(dir, "docs", "episodes.jsonl"),
+      `${JSON.stringify({
+        schema: "nexo-palace.episode.v1",
+        id: epId,
+        createdAt: "2026-12-22T10:00:00.000Z",
+        kind: "decision",
+        source: "cli",
+        context: "Nuevo módulo",
+        decision: "Añadir servicio de caché",
+        tags: ["cache"],
+        relatedFiles: ["src/later.ts"],
+      })}\n`,
+      "utf8",
+    );
+
+    const impRes = await importEpisodes({ inPath: "docs/episodes.jsonl" }, db, provider);
+    expect(impRes.importedCount).toBe(1);
+    expect(impRes.unresolvedFiles).toEqual([{ id: epId, path: "src/later.ts" }]);
+
+    // Ahora aparece el archivo y se ejecuta runMap() DESPUÉS de import
+    writeFileSync(join(dir, "src", "later.ts"), "export const cache = new Map();\n", "utf8");
+    await runMap({ db, provider: "offline" });
+
+    const edge = db
+      .prepare("SELECT relation, origin FROM edges WHERE source_id = ? AND target_id = ?")
+      .get(epId, "code:src/later.ts") as { relation: string; origin: string } | undefined;
+    expect(edge).toEqual({ relation: "references", origin: "extracted" });
+    expect(reconcileEpisodeEdges(db)).toBeGreaterThanOrEqual(1);
+  });
+
+  it("ingestDocuments parsea finding/workaround/convention y exportEpisodes({ includeDocs }) hace backfill", async () => {
+    const dir = setupWorkspace();
+    const db = openDb(join(dir, ".nexo-palace", "memory.sqlite"));
+    const provider = new OfflineEmbeddingProvider();
+    ensureVecTable(db, provider.dim, provider.name);
+
+    const finding = await recordDecision(
+      {
+        context: "Bloqueo en CI",
+        decision: "Causa raíz: race condition al limpiar tmpdir",
+        kind: "finding",
+        tags: ["ci"],
+      },
+      db,
+      provider,
+    );
+    const workaround = await recordDecision(
+      {
+        context: "Timeout en Darwin",
+        decision: "Reintentar conexión una vez tras 100ms",
+        kind: "workaround",
+        tags: ["macos"],
+      },
+      db,
+      provider,
+    );
+    const convention = await recordDecision(
+      {
+        context: "Estilo de nombres",
+        decision: "Usar extensión .ts explícita en imports relativos",
+        kind: "convention",
+        tags: ["esm"],
+      },
+      db,
+      provider,
+    );
+
+    // Simular BD reconstruida donde las 3 entradas solo existen en docs/decisions.md
+    db.prepare("DELETE FROM episodes").run();
+    db.prepare("DELETE FROM nodes WHERE type = 'decision'").run();
+    await ingestDocuments(provider, { db });
+
+    const findingNode = db
+      .prepare("SELECT title, meta FROM nodes WHERE id = ?")
+      .get(finding.id) as { title: string; meta: string };
+    expect(findingNode.title).toContain("Causa raíz");
+    expect(findingNode.title).not.toBe("Sin título");
+    expect(JSON.parse(findingNode.meta).kind).toBe("finding");
+
+    const workaroundNode = db
+      .prepare("SELECT title, meta FROM nodes WHERE id = ?")
+      .get(workaround.id) as { title: string; meta: string };
+    expect(workaroundNode.title).toContain("Reintentar conexión");
+    expect(JSON.parse(workaroundNode.meta).kind).toBe("workaround");
+
+    const conventionNode = db
+      .prepare("SELECT title, meta FROM nodes WHERE id = ?")
+      .get(convention.id) as { title: string; meta: string };
+    expect(conventionNode.title).toContain("extensión .ts explícita");
+    expect(JSON.parse(conventionNode.meta).kind).toBe("convention");
+
+    // Sin includeDocs: 0 episodios exportados
+    const withoutDocs = exportEpisodes({ outPath: "docs/ep-none.jsonl" }, db);
+    expect(withoutDocs.exportedCount).toBe(0);
+    expect(withoutDocs.includedDocsCount).toBe(0);
+
+    // Con includeDocs: los 3 bloques históricos se exportan con source='docs-backfill'
+    const withDocs = exportEpisodes({ outPath: "docs/ep-all.jsonl", includeDocs: true }, db);
+    expect(withDocs.exportedCount).toBe(3);
+    expect(withDocs.includedDocsCount).toBe(3);
+    const lines = readFileSync(join(dir, "docs", "ep-all.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as { id: string; kind: string; source: string; decision: string });
+    expect(lines.map((l) => l.kind).sort()).toEqual(["convention", "finding", "workaround"]);
+    expect(lines.every((l) => l.source === "docs-backfill")).toBe(true);
+    expect(lines.find((l) => l.id === finding.id)?.decision).toContain("Causa raíz");
   });
 });

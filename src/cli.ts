@@ -111,7 +111,7 @@ function usage(): void {
       "  delete [--id <id>] [--tag <tag>] [--tags a,b] [--path <prefijo>] [--files x,y] [--dry-run]",
       "                                                                       Elimina memorias o decisiones selectivamente",
       "  prune [--older-than <duración>] [--missing-files] [--dry-run]        Poda memorias antiguas o con archivos inexistentes",
-      "  export [--out <file>]                                               Exporta episodios a JSONL versionable en Git (docs/episodes.jsonl)",
+      "  export [--out <file>] [--include-docs]                              Exporta episodios a JSONL versionable en Git (docs/episodes.jsonl)",
       "  import [--in <file>] [--dry-run]                                    Importa episodios desde JSONL de forma idempotente",
       "  stats                                                               Estado del índice",
       "  bench [--mode quick|full] [--root <dir>] [--out <dir>]              Benchmark genérico agnóstico al proyecto",
@@ -509,7 +509,8 @@ async function main(): Promise<number> {
 
     case "export": {
       const outPath = typeof flags.out === "string" ? flags.out : positional[1];
-      const result = exportEpisodes({ outPath }, db);
+      const includeDocs = flags["include-docs"] === true;
+      const result = exportEpisodes({ outPath, includeDocs }, db);
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
       return 0;
     }

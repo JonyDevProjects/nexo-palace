@@ -15,9 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Exported `EDGE_ORIGINS` and `EdgeOrigin` from `src/db.ts` and persisted `origin` in `upsertEdge()`.
   - Tagged explicit relationships (`import`, `@implements`, `contains`, `decision`) as `extracted` and heuristic documentation path mentions (`path-mention`) as `inferred` (`confidence: 0.7`).
   - Surfaced `confidence` and `origin` on entries returned by `traceEntity()` and hops returned by `findPath()`.
-- **Git-Friendly Episodic Export & Import (T3 — `src/episodes.ts`, `src/cli.ts`):**
+- **Git-Friendly Episodic Export & Import (T3 — `src/episodes.ts`, `src/map.ts`, `src/ingest-docs.ts`, `src/cli.ts`):**
   - Added `exportEpisodes()` and `importEpisodes()` using a deterministic JSONL schema (`nexo-palace.episode.v1`, sorted by `created_at ASC, id ASC`, defaulting to `docs/episodes.jsonl`).
-  - Import is idempotent (skips existing episode IDs), supports `--dry-run`, rebuilds graph nodes/edges/chunks/vectors, and exposes `nxpl export [--out <file>]` and `nxpl import [--in <file>] [--dry-run]`.
+  - Import is idempotent (skips existing episode IDs), reports `unresolvedFiles` when referenced files are not yet in `nodes`, rebuilds graph nodes/edges/chunks/vectors, and exposes `nxpl export [--out <file>] [--include-docs]` and `nxpl import [--in <file>] [--dry-run]`.
+  - Added `reconcileEpisodeEdges()` invoked at the end of `runMap()` so `map` and `import` are commutative (reference edges are linked even when `import` runs before `map`).
+  - Added `--include-docs` backfill support in `exportEpisodes()` to include historical `decision` nodes reconstructed from `docs/decisions.md` without duplicating rows in `episodes`.
+  - Fixed `extractADRsFromContent()` in `src/ingest-docs.ts` to parse `**Hallazgo:**`, `**Workaround:**`, `**Convención:**`, and `* **Tipo:**` alongside `**Decisión:**`.
 - **Gitflow Workflow Governance (Section 4.6 — `src/config.ts`, `src/ingest-docs.ts`, `src/agent-integration.ts`, `src/instructions.ts`, `src/server.ts`):**
   - Automatically classified `CONTRIBUTING.md`, `CONTRIBUTING.en.md`, and `CONTRIBUTING.es.md` as `taste` nodes in both `detectDecisionDirs()` and `ingestDocuments()`.
   - Added `detectGitflow()` and injected a `## 3. Gobernanza Gitflow` directive into generated multi-harness rules (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`, `SKILL.md`) for repos using `develop` + `main`/`master`.

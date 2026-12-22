@@ -12,6 +12,7 @@ import {
   type EmbeddingProvider,
   providerFromId,
 } from "./embedder.ts";
+import { reconcileEpisodeEdges } from "./episodes.ts";
 import { type CodeExtractResult, extractCode } from "./extract-code.ts";
 import { type IngestResult, ingestDocuments } from "./ingest-docs.ts";
 
@@ -130,6 +131,10 @@ export async function runMap(options: MapOptions = {}): Promise<MapResult> {
       allowProviderSwitch: allowSwitch,
       onProgress: options.onCodeProgress,
     });
+
+    // Reconcilia aristas `references` desde `episodes` una vez que tanto docs
+    // como código están en `nodes`, haciendo `map` e `import` conmutativos.
+    reconcileEpisodeEdges(db);
 
     setMeta(db, "indexed_at", new Date().toISOString());
 
