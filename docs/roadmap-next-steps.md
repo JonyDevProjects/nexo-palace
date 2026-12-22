@@ -1,7 +1,7 @@
 # Roadmap y Próximos Pasos — Nexo-Palace
 
-**Estado actual:** `@ijonydev/nexo-palace@0.5.0` (publicado en NPM)  
-**Última actualización:** 21 de Diciembre de 2026
+**Estado actual:** `@ijonydev/nexo-palace@0.7.0` (en preparación en `feature/t1-t3-gitflow-governance`)  
+**Última actualización:** 22 de Diciembre de 2026
 
 Este documento consolida todo lo pendiente recogido en [session-audit-2025-11-13.md](./session-audit-2025-11-13.md) y [README.md](../README.md), junto con la estrategia detallada para evolucionar la detección de requisitos y convenciones (`taste`) en la versión **`v0.2.0`**.
 
@@ -96,16 +96,20 @@ Este documento consolida todo lo pendiente recogido en [session-audit-2025-11-13
 
 ## 3. Evolución de Trazabilidad y Memoria (Inspirado en Graphify / Engram)
 
-### T1 — Aristas tipadas por confianza (`EXTRACTED` vs `INFERRED`)
-- Añadir una distinción explícita en `edges` (`confidence` + `origin: 'extracted' | 'inferred'`) para que `memory_trace` informe con transparencia si un enlace proviene de una declaración explícita (`// @implements RF-001`) o de una deducción heurística/semántica.
+### T1 — Aristas tipadas por confianza (`EXTRACTED` vs `INFERRED`) (Completado)
+- [x] Columna `origin` (`'extracted' | 'inferred'`) añadida a `edges` en `src/schema.sql` con migración incremental en `src/db.ts`.
+- [x] `src/extract-code.ts`, `src/ingest-docs.ts` y `src/episodes.ts` etiquetan declaraciones explícitas (`import`, `@implements`, `contains`, `decision`) como `extracted` y menciones heurísticas (`path-mention`) como `inferred` (`confidence: 0.7`).
+- [x] `memory_trace` y `memory_path` (`src/trace.ts`) exponen `confidence` y `origin` en cada entrada/salto.
 
 ### T2 — Camino más corto entre entidades (`memory_path A B`) (Completado)
 - [x] Implementado en `src/trace.ts` mediante consulta recursiva (`WITH RECURSIVE` en SQLite con detección de ciclos BFS).
 - [x] Expuesto como herramienta MCP `memory_path` en `src/server.ts` y comando CLI `nexo-palace path <from> <to>` en `src/cli.ts`.
 - [x] Tests unitarios en `tests/unit/trace.test.ts` y `tests/unit/mcp-server.test.ts`.
 
-### T3 — Exportación / sincronización Git-friendly
-- Añadir comandos `nxpl export` / `nxpl import` que vuelquen `episodes` (decisiones) y metadatos clave a un formato versionable en Git (JSONL comprimido o Markdown estructurado) para compartir memoria episódica entre desarrolladores al clonar el repo sin reindexar desde cero.
+### T3 — Exportación / sincronización Git-friendly (Completado)
+- [x] Implementadas `exportEpisodes()` e `importEpisodes()` en `src/episodes.ts` usando JSONL determinista (`nexo-palace.episode.v1`, ordenado por `created_at ASC, id ASC`, por defecto `docs/episodes.jsonl`).
+- [x] Expuestos los comandos CLI `nxpl export [--out <file>]` y `nxpl import [--in <file>] [--dry-run]` en `src/cli.ts`.
+- [x] Importación idempotente (omite IDs ya existentes) con cobertura en `tests/unit/episodes.test.ts`.
 
 ---
 
@@ -143,12 +147,11 @@ Evitar que `src/markdown.ts` y `src/config.ts` crezcan con condicionales por cad
 - Definir interfaces ligeras `TasteDetector` y `RequirementDetector`.
 - Implementar cada estándar como un detector independiente (`commandcode-taste`, `cursor-mdc`, `agents-md`, `adr`, `markdown-checklist`), facilitando añadir soporte a nuevos ecosistemas o herramientas mediante plugins.
 
-### 4.6. Mapeo de Gobernanza de Workflow (Gitflow) y Adopción Proactiva en Harnesses
-Las convenciones de desarrollo (como Gitflow y Conventional Commits) deben ser asumidas de forma proactiva por los agentes, evitando la modificación directa sobre ramas de integración o producción:
-- **Indexación de `CONTRIBUTING.md` como nodo `taste`:** Clasificar automáticamente `CONTRIBUTING.md` (y guías de contribución equivalentes) con tipo `taste` (en lugar de `doc` genérico) para que sus directivas tengan prioridad en `memory_query` y consultas contextuales de convenciones.
-- **Inyección de directivas de branching en `init-agent`:** Ampliar `src/agent-integration.ts` para detectar si el proyecto utiliza Gitflow (ramas `develop`/`main`) e inyectar explícitamente en los archivos de reglas generados (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`, etc.) la directiva de no editar código directamente en `develop`/`main`, obligando a ramificar en `feature/<nombre>` o `fix/<nombre>`.
-- **Consciencia de rama en el servidor MCP (`src/server.ts`):** Exponer la rama Git activa en `memory_status` e inyectar advertencias dinámicas de gobernanza en las `instructions` del protocolo MCP cuando el workspace apunte a ramas de integración o producción.
-- **Guardarraíles en Git Hooks (`init-agent --hooks`):** Incorporar protecciones opcionales en el hook `pre-commit` para advertir o bloquear commits directos sobre ramas protegidas sin pasar por ramas de feature dedicadas.
+### 4.6. Mapeo de Gobernanza de Workflow (Gitflow) y Adopción Proactiva en Harnesses (Completado)
+- [x] **Indexación de `CONTRIBUTING.md` como nodo `taste`:** `src/config.ts` (`HARNESS_TASTE_FILES`) y `src/ingest-docs.ts` clasifican automáticamente `CONTRIBUTING.md`, `CONTRIBUTING.en.md` y `CONTRIBUTING.es.md` con tipo `taste`.
+- [x] **Inyección de directivas de branching en `init-agent`:** `detectGitflow()` en `src/agent-integration.ts` detecta repositorios con `develop` y `main`/`master` e inyecta la sección `## 3. Gobernanza Gitflow` en las reglas generadas (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`, `SKILL.md`).
+- [x] **Consciencia de rama en el servidor MCP (`src/server.ts` / `src/instructions.ts`):** `memory_status` expone `git.branch` y `buildServerInstructions()` inyecta un `AVISO GITFLOW` cuando la rama activa es `main`, `master` o `develop`.
+- [x] **Guardarraíles en Git Hooks (`init-agent --hooks`):** `installGitHooks()` instala un bloque `pre-commit` en repositorios Gitflow que advierte (o bloquea con `strict: true`) commits directos sobre ramas protegidas.
 
 ### 4.7. Detección de Malas Prácticas en Implementaciones de Agentes (Prompt Hardcoding & AST Smells)
 Los agentes de IA y desarrolladores de soluciones basadas en LLMs incurren frecuentemente en malas prácticas de implementación, tales como **hardcodear prompts, system prompts o directivas Markdown directamente en el cuerpo de funciones** (por ejemplo, arrays de cadenas concatenadas con `.join("\n")` o template literals extensos, como en `buildAgentProtocolMarkdown` en `src/agent-integration.ts`).

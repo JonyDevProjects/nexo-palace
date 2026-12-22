@@ -44,13 +44,16 @@ CREATE INDEX IF NOT EXISTS idx_nodes_name ON nodes(name);
 
 -- -----------------------------------------------------------------------------
 -- Aristas: relaciones del grafo de trazabilidad.
---   relation : implements | tests | contains | governed_by | depends_on | references
+--   relation   : implements | tests | contains | governed_by | depends_on | references
+--   confidence : grado de certeza (0.0–1.0)
+--   origin     : extracted (declaración explícita) | inferred (heurística/semántica)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS edges (
   source_id  TEXT NOT NULL,
   target_id  TEXT NOT NULL,
   relation   TEXT NOT NULL,
   confidence REAL DEFAULT 1.0,
+  origin     TEXT DEFAULT 'extracted',
   meta       TEXT,
   PRIMARY KEY (source_id, target_id, relation),
   FOREIGN KEY (source_id) REFERENCES nodes(id) ON DELETE CASCADE,

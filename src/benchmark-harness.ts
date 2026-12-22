@@ -2041,9 +2041,63 @@ function generateReportMarkdown(
 // 10. Instalación de Benchmark Assets
 // ============================================================================
 
+export function buildBenchmarkSkillMarkdown(): string {
+  return [
+    "---",
+    "name: nexo-palace-benchmark",
+    "description: >-",
+    "  Run reproducible A/B benchmarks comparing two versions of @ijonydev/nexo-palace (quick deterministic CLI mode or full Herdr agent mode) without modifying project source code.",
+    "  Use ONLY when the user explicitly asks to benchmark, evaluate coverage/latency, or compare nexo-palace versions.",
+    "---",
+    "",
+    "# Benchmark A/B de Nexo-Palace (`nexo-palace-benchmark`)",
+    "",
+    "Skill bajo demanda para medir mejoras entre una versión anterior de `@ijonydev/nexo-palace` (Brazo A) y la versión objetivo (Brazo B, p. ej. `0.6.0`), **sin modificar el código fuente ni hacer commits**.",
+    "",
+    "## 1. Preparación (segura y no destructiva)",
+    "1. Detecta la versión instalada (`nxpl --version` o `npx --no-install nxpl --version`) y guarda `stats` actuales en `.nexo-palace/ab-compare/stats-before.json`.",
+    "2. Si existe `.nexo-palace/memory.sqlite3`, haz respaldo temporal en `/tmp/nxpl-backup-memory.sqlite3` para poder restaurarlo si el usuario lo pide.",
+    "",
+    "## 2. Modo `quick` (rápido y determinista)",
+    "- **Brazo A (versión antigua, p. ej. `0.5.0`):**",
+    "  - Guarda `npx --yes @ijonydev/nexo-palace@<armA> stats` en `.nexo-palace/ab-compare/arm-a/stats.json`.",
+    "  - Si esa versión ya soporta `bench`, ejecuta:",
+    "    `npx --yes @ijonydev/nexo-palace@<armA> bench --mode quick --root . --out .nexo-palace/ab-compare/arm-a`",
+    "  - Si no tiene `bench` (<0.6.0), mide manualmente con el CLI de esa versión (`stats`, `query \"architecture\" --scope doc --limit 3`, `trace <entry-point> --depth 1`, `path <fileA> <fileB>`) y guarda tiempos + resultados en `.nexo-palace/ab-compare/arm-a/manual-summary.json`.",
+    "- **Brazo B (versión nueva, p. ej. `0.6.0`):**",
+    "  - Para medir también mejoras de indexación (p. ej. `.rs`, `.go`, `addons/`), reindexa con `npx --yes @ijonydev/nexo-palace@<armB> map` midiendo el tiempo total. *(Si solo quieres medir el harness sobre el mismo índice, omite el `map`.)*",
+    "  - Guarda `stats` en `.nexo-palace/ab-compare/arm-b/stats.json`.",
+    "  - Ejecuta:",
+    "    `npx --yes @ijonydev/nexo-palace@<armB> bench --mode quick --root . --out .nexo-palace/ab-compare/arm-b`",
+    "",
+    "## 3. Modo `full` con Herdr (opcional — agentes reales)",
+    "Úsalo solo si `herdr status` responde correctamente:",
+    "1. Previsualiza los casos dinámicos (`f1-architecture-query`, `f2-trace-entry`, `f3-path-explain`):",
+    "   `npx --yes @ijonydev/nexo-palace@<armB> bench --mode full --dry-run --root . --out .nexo-palace/ab-compare/arm-b-full-dry`",
+    "2. Ejecuta en entornos aislados (`git worktree` / `clone` temporal):",
+    "   `npx --yes @ijonydev/nexo-palace@<armB> bench --mode full --kind <agy|claude|codex> --effort medium --concurrency 2 --root . --out .nexo-palace/ab-compare/arm-b-full`",
+    "3. Si Herdr no está disponible, el harness degrada automáticamente a modo `quick` (o falla con `--strict`).",
+    "",
+    "## 4. Reporte `COMPARISON.md`",
+    "Genera `.nexo-palace/ab-compare/COMPARISON.md` con:",
+    "- Lenguaje(s) detectados, `isMonorepo`, `workspaceCount`, `sourceDirs` y `entryPoints`.",
+    "- `nodes`, `edges`, `chunks`, `vectors` y desglose `byType` (`code`, `symbol`, `test`, `doc`, `requirement`).",
+    "- `COV %` (cobertura de `sourceDirs`).",
+    "- `PASSED / SKIPPED / FAILED` y `GT Hits` de `b1` a `b5` (y `f1` a `f3` si se ejecutó modo `full`, indicando fuente `measured | estimated | unavailable` para tokens y `toolCalls`).",
+    "- Latencia total y media (`AVG ms`).",
+    "- Mejoras observadas y cualquier regresión.",
+    "",
+    "## 5. Cierre",
+    "Confirma con `git status` que no se modificaron archivos versionados del proyecto (`.nexo-palace/` está ignorado por Git).",
+    "",
+  ].join("\n");
+}
+
 export function installBenchmarks(projectRoot: string): InstallBenchReport {
   const benchDir = join(projectRoot, ".agents", "plugins", "nexo-palace", "benchmarks");
+  const skillDir = join(projectRoot, ".agents", "plugins", "nexo-palace", "skills", "nexo-palace-benchmark");
   mkdirSync(benchDir, { recursive: true });
+  mkdirSync(skillDir, { recursive: true });
 
   const changes: Array<{ path: string; action: "created" | "unchanged"; kind: "benchmark" }> = [];
 
@@ -2118,6 +2172,15 @@ export function installBenchmarks(projectRoot: string): InstallBenchReport {
       action: "unchanged",
       kind: "benchmark",
     });
+  }
+
+  const skillPath = join(skillDir, "SKILL.md");
+  const skillRel = ".agents/plugins/nexo-palace/skills/nexo-palace-benchmark/SKILL.md";
+  if (!existsSync(skillPath)) {
+    writeFileSync(skillPath, buildBenchmarkSkillMarkdown(), "utf8");
+    changes.push({ path: skillRel, action: "created", kind: "benchmark" });
+  } else {
+    changes.push({ path: skillRel, action: "unchanged", kind: "benchmark" });
   }
 
   return { filesCreated: changes.filter((c) => c.action === "created").length, changes };

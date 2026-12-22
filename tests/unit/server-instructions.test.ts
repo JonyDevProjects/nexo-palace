@@ -69,4 +69,24 @@ describe("server-instructions y catálogo de herramientas", () => {
     expect(md).toContain("Pre-Response Gate");
     expect(md).toContain("sync-session");
   });
+
+  it("inyecta advertencia Gitflow en instructions y protocolo cuando corresponde", () => {
+    const enabled = new Set(ALL_TOOL_NAMES);
+    const protectedInstructions = buildServerInstructions(enabled, "del proyecto demo", {
+      activeBranch: "develop",
+    });
+    expect(protectedInstructions).toContain("AVISO GITFLOW");
+    expect(protectedInstructions).toContain("`develop`");
+
+    const featureInstructions = buildServerInstructions(enabled, "del proyecto demo", {
+      activeBranch: "feature/test",
+    });
+    expect(featureInstructions).not.toContain("AVISO GITFLOW");
+
+    const gitflowMd = buildAgentProtocolMarkdown("demo-project", "nxpl", {
+      gitflow: { isGitflow: true, protectedBranches: ["main", "develop"] },
+    });
+    expect(gitflowMd).toContain("Gobernanza Gitflow");
+    expect(gitflowMd).toContain("feature/<nombre>");
+  });
 });

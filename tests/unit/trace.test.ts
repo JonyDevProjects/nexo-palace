@@ -228,7 +228,7 @@ describe("Grafo de Trazabilidad y Resolución (trace.ts)", () => {
     it("verifica campos relation, distance y via en el grafo", () => {
       const trace = traceEntity("src/server.ts", 2, db);
 
-      // Verificación de enlace directo con 'via'
+      // Verificación de enlace directo con 'via', 'confidence' y 'origin'
       const rf01 = trace.requirements.find((r) => r.id === "req:RF-01");
       expect(rf01).toMatchObject({
         id: "req:RF-01",
@@ -236,6 +236,31 @@ describe("Grafo de Trazabilidad y Resolución (trace.ts)", () => {
         relation: "implements",
         distance: 1,
         via: "spec-link",
+        confidence: 1,
+        origin: "extracted",
+      });
+
+      // Verificación de arista inferida en traceEntity
+      upsertNode(db, {
+        id: "doc:docs/inferred-note.md",
+        type: "doc",
+        path: "docs/inferred-note.md",
+        name: "inferred-note.md",
+      });
+      upsertEdge(db, {
+        sourceId: "doc:docs/inferred-note.md",
+        targetId: "code:server",
+        relation: "references",
+        confidence: 0.7,
+        origin: "inferred",
+        meta: { via: "path-mention" },
+      });
+      const inferredTrace = traceEntity("src/server.ts", 1, db);
+      const inferredDoc = inferredTrace.documents.find((d) => d.id === "doc:docs/inferred-note.md");
+      expect(inferredDoc).toMatchObject({
+        confidence: 0.7,
+        origin: "inferred",
+        via: "path-mention",
       });
 
       // Verificación de dependencia directa con via: import

@@ -92,12 +92,20 @@ export function applySchema(db: Db): void {
  * declaran las que se hayan ido incorporando al esquema.
  */
 function applyMigrations(db: Db): void {
-  const columns = (
+  const chunkColumns = (
     db.prepare("PRAGMA table_info(chunks)").all() as Array<{ name: string }>
   ).map((c) => c.name);
 
-  if (!columns.includes("content_hash")) {
+  if (!chunkColumns.includes("content_hash")) {
     db.exec("ALTER TABLE chunks ADD COLUMN content_hash TEXT;");
+  }
+
+  const edgeColumns = (
+    db.prepare("PRAGMA table_info(edges)").all() as Array<{ name: string }>
+  ).map((c) => c.name);
+
+  if (!edgeColumns.includes("origin")) {
+    db.exec("ALTER TABLE edges ADD COLUMN origin TEXT DEFAULT 'extracted';");
   }
 }
 
@@ -223,6 +231,10 @@ export const EDGE_RELATIONS = [
 
 export type EdgeRelation = (typeof EDGE_RELATIONS)[number];
 
+/** Origen de una arista: declaración explícita o deducción heurística/semántica. */
+export const EDGE_ORIGINS = ["extracted", "inferred"] as const;
+export type EdgeOrigin = (typeof EDGE_ORIGINS)[number];
+
 export interface NodeRecord {
   id: string;
   type: NodeType | string;
@@ -264,6 +276,7 @@ export interface EdgeRecord {
   targetId: string;
   relation: EdgeRelation | string;
   confidence?: number;
+  origin?: EdgeOrigin;
   meta?: Record<string, unknown> | null;
 }
 
@@ -285,16 +298,18 @@ export function upsertEdge(db: Db, edge: EdgeRecord): void {
   }
 
   db.prepare(
-    `INSERT INTO edges (source_id, target_id, relation, confidence, meta)
-     VALUES (@sourceId, @targetId, @relation, @confidence, @meta)
+    `INSERT INTO edges (source_id, target_id, relation, confidence, origin, meta)
+     VALUES (@sourceId, @targetId, @relation, @confidence, @origin, @meta)
      ON CONFLICT(source_id, target_id, relation) DO UPDATE SET
        confidence = excluded.confidence,
+       origin = excluded.origin,
        meta = excluded.meta`,
   ).run({
     sourceId: edge.sourceId,
     targetId: edge.targetId,
     relation: edge.relation,
     confidence: edge.confidence ?? 1,
+    origin: edge.origin ?? "extracted",
     meta: edge.meta ? JSON.stringify(edge.meta) : null,
   });
 }
