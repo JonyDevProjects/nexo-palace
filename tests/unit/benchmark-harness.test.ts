@@ -1,6 +1,7 @@
 /**
  * Nexo-Palace — Tests unitarios del Benchmark Harness genérico v0.6.0
  */
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -223,6 +224,14 @@ describe("config y queries adaptativas", () => {
 describe("runQuickBench", () => {
   it("ejecuta los 5 casos en nexo-palace sin skips y con schema v0.6.0", async () => {
     const nxplRoot = process.cwd();
+    const dbFile = join(nxplRoot, ".nexo-palace", "memory.sqlite3");
+    if (!existsSync(dbFile)) {
+      execFileSync(
+        process.execPath,
+        [join(nxplRoot, "bin", "nexo-palace.js"), "map", "--provider", "offline"],
+        { cwd: nxplRoot, stdio: "ignore" },
+      );
+    }
     const outDir = join(TEST_ROOT, "bench-full-nxpl");
 
     const summary = await runQuickBench({
@@ -247,7 +256,7 @@ describe("runQuickBench", () => {
     expect(existsSync(join(outDir, "report.md"))).toBe(true);
     expect(existsSync(join(outDir, "manifest.json"))).toBe(true);
     expect(existsSync(join(outDir, "results/b1-map-coverage.json"))).toBe(true);
-  });
+  }, 15_000);
 });
 
 describe("installBenchmarks", () => {
