@@ -560,60 +560,58 @@ async function main(): Promise<number> {
             ? `Índice posiblemente desactualizado: ${staleness.reasons.join("; ")}. Ejecuta memory_map or \`nxpl map\`.`
             : null;
 
-      // Compact aligned summary (human-readable operational view)
-      const lines: string[] = [];
-      lines.push("\x1b[1mNexo-Palace — Estado del índice\x1b[0m");
-      if (runtime.version) lines.push(`Versión:       ${runtime.version}`);
-      lines.push(`Nodos:         ${stats.nodes}`);
-      lines.push(`Aristas:       ${stats.edges}`);
-      lines.push(`Fragmentos:    ${stats.chunks}`);
-      lines.push(`Vectores:      ${stats.vectors} (${stats.dim ?? "?"}dim, ${stats.provider ?? "n/a"})`);
+      const payload = { ...stats, ...runtime, staleness, ...(warning ? { warning } : {}) };
 
-      if (runtime.git?.branch) {
-        const branchInfo = `${runtime.git.branch}${runtime.git.dirty ? " ✗" : ""}`;
-        lines.push(`Rama Git:      ${branchInfo}`);
-      }
+      if (flags.pretty === true || flags["human"] === true) {
+        // Compact aligned summary (human-readable operational view)
+        const lines: string[] = [];
+        lines.push("\x1b[1mNexo-Palace — Estado del índice\x1b[0m");
+        if (runtime.version) lines.push(`Versión:       ${runtime.version}`);
+        lines.push(`Nodos:         ${stats.nodes}`);
+        lines.push(`Aristas:       ${stats.edges}`);
+        lines.push(`Fragmentos:    ${stats.chunks}`);
+        lines.push(`Vectores:      ${stats.vectors} (${stats.dim ?? "?"}dim, ${stats.provider ?? "n/a"})`);
 
-      if (stats.indexedAt) {
-        const dateStr = stats.indexedAt.slice(0, 10);
-        const ago = formatRelativeAge(stats.indexedAgoSeconds);
-        lines.push(`Indexado:      ${dateStr} (${ago})`);
-      } else {
-        lines.push("Indexado:      sin indexar");
-      }
-
-      // byType as comma-separated
-      if (stats.byType.length > 0) {
-        const typeSummary = stats.byType.map((t) => `${t.type}=${t.count}`).join(", ");
-        lines.push(`Por tipo:      ${typeSummary}`);
-      }
-
-      // requirementsByStatus
-      if (Object.keys(stats.requirementsByStatus).length > 0) {
-        const reqSummary = Object.entries(stats.requirementsByStatus)
-          .map(([status, count]) => `${status}=${count}`)
-          .join(", ");
-        lines.push(`Requisitos:    ${reqSummary}`);
-      }
-
-      // staleness
-      if (staleness.isStale) {
-        for (const reason of staleness.reasons) {
-          lines.push(`\x1b[33m⚠ Advertencia: ${reason}\x1b[0m`);
+        if (runtime.git?.branch) {
+          const branchInfo = `${runtime.git.branch}${runtime.git.dirty ? " ✗" : ""}`;
+          lines.push(`Rama Git:      ${branchInfo}`);
         }
+
+        if (stats.indexedAt) {
+          const dateStr = stats.indexedAt.slice(0, 10);
+          const ago = formatRelativeAge(stats.indexedAgoSeconds);
+          lines.push(`Indexado:      ${dateStr} (${ago})`);
+        } else {
+          lines.push("Indexado:      sin indexar");
+        }
+
+        // byType as comma-separated
+        if (stats.byType.length > 0) {
+          const typeSummary = stats.byType.map((t) => `${t.type}=${t.count}`).join(", ");
+          lines.push(`Por tipo:      ${typeSummary}`);
+        }
+
+        // requirementsByStatus
+        if (Object.keys(stats.requirementsByStatus).length > 0) {
+          const reqSummary = Object.entries(stats.requirementsByStatus)
+            .map(([status, count]) => `${status}=${count}`)
+            .join(", ");
+          lines.push(`Requisitos:    ${reqSummary}`);
+        }
+
+        // staleness warnings
+        if (staleness.isStale) {
+          for (const reason of staleness.reasons) {
+            lines.push(`\x1b[33m⚠ Advertencia: ${reason}\x1b[0m`);
+          }
+        } else if (warning) {
+          lines.push(`\x1b[33m⚠ ${warning}\x1b[0m`);
+        }
+
+        process.stdout.write(lines.join("\n") + "\n");
+      } else {
+        process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
       }
-
-      // warning from stats calculation
-      if (warning && !staleness.isStale) {
-        lines.push(`\x1b[33m⚠ ${warning}\x1b[0m`);
-      }
-
-      process.stdout.write(lines.join("\n") + "\n");
-
-      // Also output full JSON payload to stderr for machine consumption
-      process.stderr.write(
-        `${JSON.stringify({ ...stats, version: runtime.version, git: runtime.git, staleness, ...(warning ? { warning } : {}) }, null, 2)}\n`,
-      );
       return 0;
     }
 
