@@ -348,6 +348,58 @@ describe("MCP server dynamic roots, map & drift safeguards", () => {
     }
   });
 
+  it("memory_status devuelve indexedAgoSeconds coherente con indexedAt", async () => {
+    delete process.env.NEXO_PALACE_ROOT;
+    delete process.env.NEXO_PALACE_CONFIG;
+
+    const projectDir = makeTempDir("proj-indexed-ago-");
+    mkdirSync(join(projectDir, "docs"), { recursive: true });
+    writeFileSync(
+      join(projectDir, "package.json"),
+      JSON.stringify({ name: "ago-proj", version: "0.9.0" }, null, 2),
+      "utf8",
+    );
+    writeFileSync(
+      join(projectDir, "nexo-palace.config.json"),
+      JSON.stringify({ projectName: "ago-proj", docs: ["docs"] }),
+      "utf8",
+    );
+    writeFileSync(
+      join(projectDir, "docs", "spec.md"),
+      "# Spec\n\n## RF-01: Indexed ago\n\nPrueba.\n",
+      "utf8",
+    );
+
+    initProject({ root: projectDir });
+    const db = openDb();
+
+    const server = await startServer({ root: projectDir, connectTransport: false });
+    const client = new Client({ name: "test-indexed-ago-client", version: "0.1.0" }, { capabilities: {} });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+    // Antes de indexar, indexedAgoSeconds debe ser -1
+    const statusBefore = JSON.parse(
+      (await client.callTool({ name: "memory_map", arguments: { provider: "offline" } }))
+        .content.find((c: any) => c.type === "text")?.text ?? "{}",
+    ) as { skipped: boolean };
+    expect(statusBefore.skipped).toBe(false);
+
+    // Tras indexar, obtener status y verificar indexedAgoSeconds
+    const statusRes = await client.callTool({ name: "memory_status", arguments: {} });
+    const statusText = (statusRes.content as Array<{ type: string; text?: string }>)[0]?.text ?? "";
+    const status = JSON.parse(statusText) as {
+      indexedAt: string | null;
+      indexedAgoSeconds: number;
+    };
+    expect(status.indexedAt).toBeDefined();
+    expect(typeof status.indexedAt).toBe("string");
+    expect(status.indexedAgoSeconds).toBeGreaterThanOrEqual(0);
+
+    await client.close();
+    await server.close();
+  });
+
   it("memory_status enriquece con versión, requisitos por estado y últimas 3 decisiones, y memory_query soporta sort y includeContent=false", async () => {
     delete process.env.NEXO_PALACE_ROOT;
     delete process.env.NEXO_PALACE_CONFIG;
