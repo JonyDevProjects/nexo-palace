@@ -203,6 +203,16 @@ export function detectGitflow(projectRoot: string): GitflowInfo {
   };
 }
 
+/** Compact benchmark-driven routing examples for protocol markdown. */
+const ROUTING_GUIDANCE = [
+  "## 0. Matriz de Intent Routing (benchmark-driven)",
+  "- deep graph ops (`memory_trace`, `memory_path`, impact/dependency tracing) -> **SIEMPRE prefer MCP call**",
+  "- simple lookups / doc scans -> usa `memory_query` con `includeContent: false` / `limit:3` / `scope:\"doc\"` o `read` directo cuando ya sabes el path exacto",
+  "- health/status -> `memory_status({})` (nunca `memory_trace` para estado general)",
+  "- ejemplos compactos: `memory_query({query:\"EPC\",scope:\"doc\",limit:3})` · `memory_trace({entity:\"src/auth.ts\",depth:1})` · `memory_drift({dryRun:true})`",
+  "",
+];
+
 /** Genera la directiva de protocolo de memoria activa de Nexo-Palace. */
 export function buildAgentProtocolMarkdown(
   projectName: string,
@@ -217,8 +227,7 @@ export function buildAgentProtocolMarkdown(
     `# Memoria Activa del Proyecto (${projectName}) — Nexo-Palace`,
     "",
     "Este repositorio cuenta con el servidor MCP `nexo-palace` (índice híbrido semántico + léxico y grafo de trazabilidad).",
-    "Para reducir tokens, evitar lecturas innecesarias y mantener la trazabilidad, sigue esta matriz por intención:",
-    "",
+    ...ROUTING_GUIDANCE,
     "## 1. Matriz de Decisión por Intención",
     ...explorationDocs.map((d) => `- **${d.intent}:** ${d.guidance}`),
     `- **Respaldo CLI (si \`memory_*\` no está en tus herramientas MCP activas):** no fuerces la llamada MCP; usa \`${palaceCommand} stats\`, \`${palaceCommand} drift --dry-run\`, \`${palaceCommand} query "<texto>" --scope doc --limit 3 [--no-content] [--sort recent]\` o \`${palaceCommand} trace "<entidad>" --depth 1\`.`,

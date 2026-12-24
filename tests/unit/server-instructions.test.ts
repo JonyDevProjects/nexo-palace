@@ -40,8 +40,10 @@ describe("server-instructions y catálogo de herramientas", () => {
     for (const name of PHASE1_TOOL_NAMES) {
       expect(instructions).toContain(name);
     }
+    // Intent-routig examples reference deep-graph tools generically; ignore those.
+    const ignoredForRouting = new Set(["memory_trace", "memory_path", "memory_drift"]);
     for (const name of ALL_TOOL_NAMES) {
-      if (!enabled.has(name)) {
+      if (!enabled.has(name) && !ignoredForRouting.has(name)) {
         expect(instructions).not.toContain(name);
       }
     }
@@ -59,6 +61,50 @@ describe("server-instructions y catálogo de herramientas", () => {
     expect(a).toContain("npx --yes @ijonydev/nexo-palace");
     expect(a).toContain("CHECKLIST DE CIERRE");
     expect(a).toContain("sync-session");
+  });
+
+  it("buildServerInstructions incluye matriz de intent routing benchmark-driven", () => {
+    const enabled = new Set(ALL_TOOL_NAMES);
+    const instructions = buildServerInstructions(enabled, "proyecto test");
+
+    expect(instructions).toContain("INTENT-ROUTING (benchmark-driven)");
+    expect(instructions).toContain("deep graph ops");
+    expect(instructions).toContain("ALWAYS prefer MCP call");
+    expect(instructions).toContain("simple lookups/doc scans");
+    expect(instructions).toContain('includeContent:false');
+    expect(instructions).toContain("health/status");
+    expect(instructions).toContain("memory_status({})");
+    expect(instructions).toContain("NUNCA memory_trace para estado general");
+    expect(instructions).toContain('memory_query({query:"EPC",scope:"doc",limit:3})');
+    expect(instructions).toContain('memory_trace({entity:"src/auth.ts",depth:1})');
+    expect(instructions).toContain("memory_drift({dryRun:true})");
+    // fallback CLI cheat-sheet
+    expect(instructions).toContain("--scope doc --limit 3");
+    expect(instructions).toContain("--depth 1");
+    expect(instructions).toContain("--best-effort");
+    expect(instructions).toContain("--dry-run");
+    expect(instructions).toContain("--kind");
+  });
+
+  it("buildAgentProtocolMarkdown incluye matriz de intent routing en sección 0", () => {
+    const md = buildAgentProtocolMarkdown("demo-project");
+
+    expect(md).toContain("## 0. Matriz de Intent Routing (benchmark-driven)");
+    expect(md).toContain("deep graph ops");
+    expect(md).toContain("**SIEMPRE prefer MCP call**");
+    expect(md).toContain("simple lookups / doc scans");
+    expect(md).toContain("includeContent: false");
+    expect(md).toContain("health/status");
+    expect(md).toContain("memory_status({})");
+    expect(md).toContain("nunca `memory_trace` para estado general");
+    expect(md).toContain("ejemplos compactos");
+    expect(md).toContain("memory_query({query:");
+    expect(md).toContain("memory_trace({entity:");
+    expect(md).toContain("memory_drift({dryRun:true})");
+
+    // secciones numeradas
+    expect(md).toContain("## 1. Matriz de Decisión por Intención");
+    expect(md).toContain("## 2. Registro, Sincronización y Cierre");
   });
 
   it("buildAgentProtocolMarkdown incluye todas las herramientas del catálogo", () => {
