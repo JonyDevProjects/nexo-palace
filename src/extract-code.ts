@@ -18,6 +18,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getConfig, MIN_EMBED_CHARS, projectRoot } from "./config.ts";
+import { isDecisionPath } from "./ingest-docs.ts";
 import {
   type Db,
   deleteNode,
@@ -371,12 +372,13 @@ export async function extractCode(
       const text = readFileSync(join(root, doc.path), "utf8");
       const cited = findCodePaths(text, knownPaths);
       for (const path of cited) {
+        const isDec = isDecisionPath(doc.path, config.decisionsFile);
         upsertEdge(db, {
           sourceId: doc.id,
           targetId: `code:${path}`,
           relation: doc.id.startsWith("doc:") ? "references" : "governed_by",
-          confidence: 0.7,
-          origin: "inferred",
+          confidence: isDec ? 0.9 : 0.7,
+          origin: isDec ? "extracted" : "inferred",
           meta: { via: "path-mention" },
         });
         edgeCount++;

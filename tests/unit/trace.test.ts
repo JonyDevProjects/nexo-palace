@@ -669,4 +669,156 @@ describe("Grafo de Trazabilidad y Resolución (trace.ts)", () => {
       expect(trace.requirements.length).toBeGreaterThanOrEqual(0);
     });
   });
+
+  describe("Preservación de referencias a decisiones (4.10.1)", () => {
+    beforeEach(() => {
+      // Configurar grafo base
+      upsertNode(db, {
+        id: "code:server",
+        type: "code",
+        path: "src/server.ts",
+        name: "server.ts",
+        title: "Servidor Principal MCP",
+      });
+    });
+
+    it("incluye docs/decisions.md cuando origin='extracted' y confidence=0.9", () => {
+      upsertNode(db, {
+        id: "doc:decisions-extracted",
+        type: "doc",
+        path: "docs/decisions.md",
+        name: "decisions.md",
+      });
+      upsertEdge(db, {
+        sourceId: "doc:decisions-extracted",
+        targetId: "code:server",
+        relation: "references",
+        confidence: 0.9,
+        origin: "extracted",
+        meta: { via: "path-mention" },
+      });
+
+      const trace = traceEntity("src/server.ts", 1, db);
+      const decisionsDoc = trace.documents.find((d) => d.id === "doc:decisions-extracted");
+      expect(decisionsDoc).toBeDefined();
+      expect(decisionsDoc!.via).toBe("path-mention");
+      expect(decisionsDoc!.origin).toBe("extracted");
+      expect(decisionsDoc!.confidence).toBe(0.9);
+    });
+
+    it("preserva docs/decisions.md incluso con legacy 'inferred' + confidence=0.7", () => {
+      upsertNode(db, {
+        id: "doc:decisions-legacy",
+        type: "doc",
+        path: "docs/decisions.md",
+        name: "decisions.md",
+      });
+      upsertEdge(db, {
+        sourceId: "doc:decisions-legacy",
+        targetId: "code:server",
+        relation: "references",
+        confidence: 0.7,
+        origin: "inferred",
+        meta: { via: "path-mention" },
+      });
+
+      const trace = traceEntity("src/server.ts", 1, db);
+      const decisionsDoc = trace.documents.find((d) => d.id === "doc:decisions-legacy");
+      expect(decisionsDoc).toBeDefined();
+      expect(decisionsDoc!.via).toBe("path-mention");
+      expect(decisionsDoc!.origin).toBe("inferred");
+      expect(decisionsDoc!.confidence).toBe(0.7);
+    });
+
+    it("filtra CHANGELOG.md inferred con confidence=0.7, manteniendo capping compacto", () => {
+      upsertNode(db, {
+        id: "doc:changelog",
+        type: "doc",
+        path: "CHANGELOG.md",
+        name: "CHANGELOG.md",
+      });
+      upsertEdge(db, {
+        sourceId: "doc:changelog",
+        targetId: "code:server",
+        relation: "references",
+        confidence: 0.7,
+        origin: "inferred",
+        meta: { via: "path-mention" },
+      });
+
+      const trace = traceEntity("src/server.ts", 1, db);
+      const changelogFound = trace.documents.find((d) => d.id === "doc:changelog");
+      expect(changelogFound).toBeUndefined();
+    });
+
+    it("filtra docs genéricos inferidos con baja confianza (<0.8)", () => {
+      upsertNode(db, {
+        id: "doc:generic-readme",
+        type: "doc",
+        path: "README.en.md",
+        name: "README.en.md",
+      });
+      upsertEdge(db, {
+        sourceId: "doc:generic-readme",
+        targetId: "code:server",
+        relation: "references",
+        confidence: 0.5,
+        origin: "inferred",
+        meta: { via: "path-mention" },
+      });
+
+      const trace = traceEntity("src/server.ts", 1, db);
+      const readmeFound = trace.documents.find((d) => d.id === "doc:generic-readme");
+      expect(readmeFound).toBeUndefined();
+    });
+
+    it("limita a max 2 docs de decisión inferred con baja confianza si existen muchos", () => {
+      // Crear 5 docs de decisión con inferred + confidence=0.7 (legacy)
+      for (let i = 1; i <= 5; i++) {
+        upsertNode(db, {
+          id: `doc:dec-adr-${i}`,
+          type: "doc",
+          path: `docs/decisions/adr-00${i}.md`,
+          name: `adr-00${i}.md`,
+        });
+        upsertEdge(db, {
+          sourceId: `doc:dec-adr-${i}`,
+          targetId: "code:server",
+          relation: "references",
+          confidence: 0.7,
+          origin: "inferred",
+          meta: { via: "path-mention" },
+        });
+      }
+
+      const trace = traceEntity("src/server.ts", 1, db);
+      const decisionDocs = trace.documents.filter((d) =>
+        d.via === "path-mention" && d.origin === "inferred" && d.confidence === 0.7
+      );
+      // Solo se preservan hasta MAX_DECISION_PATH_MENTION (2)
+      expect(decisionDocs.length).toBeLessThanOrEqual(2);
+    });
+
+    it("no filtra docs de decisión inferred+alta-confidence (>umbral)", () => {
+      // ADR con inferred pero confidence=0.9 — pasa por el threshold normal
+      upsertNode(db, {
+        id: "doc:dec-high-conf",
+        type: "doc",
+        path: "docs/decisions/adrs/ADR-001.md",
+        name: "ADR-001.md",
+      });
+      upsertEdge(db, {
+        sourceId: "doc:dec-high-conf",
+        targetId: "code:server",
+        relation: "references",
+        confidence: 0.9,
+        origin: "inferred",
+        meta: { via: "path-mention" },
+      });
+
+      const trace = traceEntity("src/server.ts", 1, db);
+      const highConfDec = trace.documents.find((d) => d.id === "doc:dec-high-conf");
+      expect(highConfDec).toBeDefined();
+    });
+  });
 });
