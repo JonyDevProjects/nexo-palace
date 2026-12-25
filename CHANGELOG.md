@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.7.6] - 2026-12-25
+
+### Added
+- **Preserve `decisionsFile` References in `memory_trace` (4.10.1 — `src/extract-code.ts`, `src/trace.ts`, `src/ingest-docs.ts`):**
+  - Exported `isDecisionPath()` from `src/ingest-docs.ts` and promoted `path-mention` edges originating from `decisionsFile` (e.g. `docs/decisions.md`) to `origin: "extracted"` (`confidence: 0.9`).
+  - Added a top-2 fallback safeguard in `traceEntity()` for legacy databases with `inferred` decision references while continuing to filter out `CHANGELOG.md` and weak `path-mention` noise (`-32.4%` payload bytes vs `0.7.0`).
+  - Added unit tests in `tests/unit/trace.test.ts`.
+- **Per-Rule `Confidence:` Granularity for `taste.md` (4.10.2 — `src/taste-confidence.ts`, `src/ingest-docs.ts`, `src/query.ts`):**
+  - Added `extractTasteRules()` (`TasteRule` interface) to parse individual list rules with hierarchical Markdown `headerPath` and per-rule `Confidence:` scores.
+  - Emitted per-rule `taste` nodes (`taste:<path>:rule:<idx>`) and chunks during ingestion so high-confidence rules (`0.95`) rank strictly above tentative rules (`0.25`) within the same `taste.md` file, with stale-rule cleanup on re-ingest.
+  - Added unit tests in `tests/unit/taste-confidence.test.ts` and `tests/unit/query.test.ts`.
+- **CommandCode Harness Precedence & Taste Conflict Detection (4.10.3 — `src/agent-integration.ts`, `src/cli.ts`):**
+  - Added `"commandcode"` to `HARNESS_IDS` and auto-detection in `detectHarnesses()`.
+  - Implemented `init-agent --harness commandcode`: writes high-priority P4 Intent Routing rules (`Confidence: 0.99`) to `.commandcode/taste/nexo-palace-routing.md`, updates `AGENTS.md`, and populates `.commandcode/settings.json` with all 7 `mcp__nexo-palace__memory_*` permissions.
+  - Added `detectCommandCodeTasteConflicts()` and `InitAgentReport.warnings` to detect and warn explicitly when `.commandcode/taste/*.md` contains contradictory rules (e.g. prioritizing CLI over MCP).
+  - Added unit tests in `tests/unit/agent-integration.test.ts`.
+
+### Fixed
+- **MCP Numeric Parameter Coercion (`src/server.ts`):**
+  - Switched `limit`, `depth`, and `maxHops` Zod schemas to `z.coerce.number()` to prevent `MCP error -32602` rejections when LLM harnesses (such as CommandCode / Qwen3.7-Flash) serialize numeric tool arguments as strings (`"2"`).
+- **Document Chunk Embedding Pipeline (`src/ingest-docs.ts`):**
+  - Ensured non-rule document chunks are pushed into the pending embedding queue during ingestion.
+
+---
+
 ## [0.7.5] - 2026-12-25
 
 ### Added

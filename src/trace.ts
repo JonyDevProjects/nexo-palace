@@ -6,6 +6,8 @@
  * citan, convenciones de taste aplicables y dependencias reales.
  */
 import { type Db, openDb } from "./db.ts";
+import { isDecisionPath } from "./ingest-docs.ts";
+import { getConfig } from "./config.ts";
 
 /** Un nodo resumido del grafo. */
 export interface TraceNode {
@@ -362,9 +364,11 @@ export function traceEntity(entity: string, depth = 1, db: Db = openDb()): Trace
   // las menciones remanentes a top-N por tipo para mantener traces compactos.
   const MAX_PATH_MENTION_INFERRED = 3;
   const MAX_PATH_MENTION_EXTRACTED = 7;
+  const MAX_DECISION_PATH_MENTION = 2;
 
   let inferredCount = 0;
   let extractedCount = 0;
+  let decisionInferredCount = 0;
   const filteredDocuments: TraceEntry[] = [];
 
   for (const doc of documents) {
@@ -379,6 +383,18 @@ export function traceEntity(entity: string, depth = 1, db: Db = openDb()): Trace
 
     const confidence = (doc.confidence ?? 1) as number;
     const isInferred = (doc.origin as string | undefined) === "inferred";
+    const config = getConfig();
+    const isDecisionDoc = isDecisionPath(doc.path || "", config.decisionsFile);
+
+    // Safeguard: preservar hasta MAX_DECISION_PATH_MENTION docs de decisión
+    // incluso si son inferred con baja confianza (legacy DB o v0.7.x).
+    if (isDecisionDoc && isInferred && confidence < CONFIDENCE_THRESHOLD_PATH_MENTION) {
+      decisionInferredCount++;
+      if (decisionInferredCount <= MAX_DECISION_PATH_MENTION) {
+        filteredDocuments.push(doc);
+      }
+      continue;
+    }
 
     // Bloquear path-mention inferidos con confianza insuficiente.
     if (isInferred && confidence < CONFIDENCE_THRESHOLD_PATH_MENTION) continue;

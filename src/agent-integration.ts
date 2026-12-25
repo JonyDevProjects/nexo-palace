@@ -8,7 +8,7 @@
  *   - Git hooks seguros (`post-commit` con `map --best-effort` y `pre-push` con `drift`).
  */
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { TOOL_DOCS } from "./tool-catalog.ts";
 import { PACKAGE_VERSION } from "./version.ts";
@@ -19,7 +19,7 @@ import {
   resolveMcpServerConfig,
 } from "./installer.ts";
 
-export const HARNESS_IDS = ["antigravity", "cursor", "claude", "copilot"] as const;
+export const HARNESS_IDS = ["antigravity", "cursor", "claude", "copilot", "commandcode"] as const;
 export type HarnessId = (typeof HARNESS_IDS)[number];
 
 export interface FileChangeEntry {
@@ -52,6 +52,7 @@ export interface InitAgentReport {
   harnesses: HarnessId[];
   palaceCommand: string;
   changes: FileChangeEntry[];
+  warnings?: string[];
 }
 
 /**
@@ -149,6 +150,13 @@ export function detectHarnesses(projectRoot: string): HarnessId[] {
     detected.push("copilot");
   }
 
+  if (
+    existsSync(join(projectRoot, ".commandcode")) ||
+    isCommandAvailable("commandcode")
+  ) {
+    detected.push("commandcode");
+  }
+
   return detected.length > 0 ? detected : ["antigravity", "cursor", "claude"];
 }
 
@@ -201,6 +209,88 @@ export function detectGitflow(projectRoot: string): GitflowInfo {
     isGitflow: hasDevelop && (hasMain || hasMaster),
     protectedBranches,
   };
+}
+
+/** Generates the P4 Intent Routing matrix as high-priority CommandCode taste rules. */
+export function buildCommandCodeRoutingTasteMd(
+  projectName: string,
+  palaceCommand: string,
+  options: { gitflow?: GitflowInfo } = {},
+): string {
+  const lines: string[] = [
+    `# Nexo-Palace — P4 Intent Routing for ${projectName}`,
+    "",
+    "**Priority: HIGH** — These rules override conflicting preferences so MCP deep-graph tools work correctly.",
+    "",
+    "## Deep Graph Operations",
+    "- For deep graph operations (`memory_trace`, `memory_path`, impact/dependency analysis, traceability), ALWAYS call the `nexo-palace` MCP tools (`memory_trace`, `memory_path`) FIRST instead of CLI, `grep`, or sequential `read_file`. Confidence: 0.99",
+    "",
+    "## Project Health / Status Checks",
+    `- For project health/status checks, ALWAYS call \`memory_status({})\` and \`memory_drift({ dryRun: true })\` via MCP (never \`memory_trace\` for status). Confidence: 0.99`,
+    "",
+    "## Documentation / Decision Lookups",
+    `- For documentation/decision lookups, use \`memory_query({ query, scope, limit: 3, includeContent: false })\` via MCP before blind file scans. Confidence: 0.99`,
+    "",
+    "## Synchronization / Decision Recording",
+    `- After editing files or making architectural decisions, ALWAYS call \`memory_map()\` to sync the graph and \`memory_record_decision(kind:...)\` to log findings. Confidence: 0.99`,
+  ];
+
+  if (options.gitflow?.isGitflow) {
+    const protectedList = options.gitflow.protectedBranches.map((b) => `\`${b}\``).join(" / ");
+    lines.push(
+      "",
+      "## Gitflow Governance",
+      `- This repository uses Gitflow (protected branches: ${protectedList}). NEVER commit directly to \`develop\`, \`main\`, or \`master\`. Create a \`feature/<name>\` or \`fix/<name>\` branch first. Confidence: 0.99`,
+    );
+  }
+
+  lines.push("");
+  return lines.join("\n");
+}
+
+/** Detects contradictory rules in `.commandcode/taste/*.md` files. */
+export function detectCommandCodeTasteConflicts(projectRoot: string): string[] {
+  const tasteDir = join(projectRoot, ".commandcode", "taste");
+  const warnings: string[] = [];
+
+  if (!existsSync(tasteDir)) return warnings;
+
+  const entries = readdirSync(tasteDir);
+  const mdFiles = entries.filter((f) => f.endsWith(".md"));
+
+  for (const file of mdFiles) {
+    const absPath = join(tasteDir, file);
+    const stat = statSync(absPath);
+    if (!stat.isFile()) continue;
+
+    const content = readFileSync(absPath, "utf8");
+    const relPath = join(".commandcode", "taste", file);
+
+    // English patterns
+    const preferPatterns = [
+      /(prioriti[sz]e|prefer|always\s+use).{0,60}\bcli\b.{0,60}(over|instead\s+of).{0,40}\bmcp\b/i,
+      /(avoid|never\s+use|do\s+not\s+use|disable|no\s+uses?).{0,40}\bmcp\b/i,
+    ];
+
+    // Spanish patterns
+    const spanishPatterns = [
+      /(prioriza|prefiere|usa\s+siempre).{0,60}\bcli\b.{0,60}(sobre|en\s+lugar\s+de|en\s+vez\s+de).{0,40}\bmcp\b/i,
+      /(evita|no\s+uses?|deshabilita).{0,40}\bmcp\b/i,
+    ];
+
+    for (const line of content.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      for (const pattern of [...preferPatterns, ...spanishPatterns]) {
+        if (pattern.test(trimmed)) {
+          warnings.push(
+            `${relPath}: "${trimmed}" — Contradicts using MCP deep-graph tools. Remove or lower confidence so MCP tools like memory_trace and memory_path are usable for Nexo-Palace operations.`,
+          );
+        }
+      }
+    }
+  }
+
+  return warnings;
 }
 
 /** Compact benchmark-driven routing examples for protocol markdown. */
@@ -870,6 +960,96 @@ export function initAgentIntegration(
         );
         break;
       }
+
+      case "commandcode": {
+        const tasteContent = buildCommandCodeRoutingTasteMd(projectName, palaceCommand, { gitflow });
+        changes.push(
+          writeTextIfChanged(
+            join(projectRoot, ".commandcode", "taste", "nexo-palace-routing.md"),
+            ".commandcode/taste/nexo-palace-routing.md",
+            tasteContent,
+            "rule",
+            dryRun,
+          ),
+        );
+        changes.push(
+          writeTextIfChanged(
+            join(projectRoot, "AGENTS.md"),
+            "AGENTS.md",
+            upsertManagedBlock(
+              existsSync(join(projectRoot, "AGENTS.md"))
+                ? readFileSync(join(projectRoot, "AGENTS.md"), "utf8")
+                : "",
+              "nexo-palace",
+              protocolMd,
+              "html",
+            ),
+            "rule",
+            dryRun,
+          ),
+        );
+
+        const settingsPath = join(projectRoot, ".commandcode", "settings.json");
+        const settingsExisted = existsSync(settingsPath);
+        if (!dryRun) {
+          let settings: Record<string, unknown> = {};
+          if (existsSync(settingsPath)) {
+            try {
+              settings = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown>;
+            } catch {
+              /* ignore malformed JSON */
+            }
+          }
+
+          const allow = Array.isArray((settings.permissions as Record<string, unknown>)?.allow)
+            ? ((settings.permissions as Record<string, unknown>).allow as string[])
+            : [];
+
+          const requiredPerms = [
+            "mcp__nexo-palace__memory_status",
+            "mcp__nexo-palace__memory_drift",
+            "mcp__nexo-palace__memory_query",
+            "mcp__nexo-palace__memory_trace",
+            "mcp__nexo-palace__memory_path",
+            "mcp__nexo-palace__memory_map",
+            "mcp__nexo-palace__memory_record_decision",
+          ];
+
+          for (const perm of requiredPerms) {
+            if (!allow.includes(perm)) {
+              (allow as string[]).push(perm);
+            }
+          }
+
+          if (!settings.permissions) settings.permissions = {};
+          (settings.permissions as Record<string, unknown>).allow = [...new Set(allow)];
+
+          mkdirSync(dirname(settingsPath), { recursive: true });
+          writeFileSync(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, "utf8");
+
+          changes.push({
+            path: ".commandcode/settings.json",
+            action: settingsExisted ? "updated" : "created",
+            kind: "plugin",
+          });
+        } else {
+          changes.push({
+            path: ".commandcode/settings.json",
+            action: settingsExisted ? "unchanged" : "created",
+            kind: "plugin",
+          });
+        }
+        break;
+      }
+    }
+  }
+
+  // Run conflict detection when .commandcode/taste exists and commandcode is in harnesses
+  const warnings: string[] = [];
+  if (harnesses.includes("commandcode")) {
+    const tasteDir = join(projectRoot, ".commandcode", "taste");
+    if (existsSync(tasteDir)) {
+      warnings.push(...detectCommandCodeTasteConflicts(projectRoot));
     }
   }
 
@@ -893,5 +1073,6 @@ export function initAgentIntegration(
     harnesses,
     palaceCommand,
     changes,
+    warnings: warnings.length > 0 ? warnings : undefined,
   };
 }

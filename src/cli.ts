@@ -119,7 +119,7 @@ function usage(): void {
       "  stats                                                               Estado del índice",
       "  bench [--mode quick|full] [--root <dir>] [--out <dir>]              Benchmark genérico agnóstico al proyecto",
       "  serve                                                               Servidor MCP por stdio",
-      "  init-agent | init-rules [--harness <lista|all>] [--no-scripts] [--no-hooks] [--mcp] [--dry-run]",
+      "  init-agent | init-rules [--harness <lista|all|commandcode>] [--no-scripts] [--no-hooks] [--mcp] [--dry-run]",
       "                                                                       Genera reglas de agente, scripts npm y Git hooks",
       "  setup                                                               Asistente de instalación y configuración",
       "",
@@ -135,7 +135,7 @@ function usage(): void {
 /** Parsea `--harness` en una lista validada de harnesses. */
 async function parseHarnessFlag(
   raw: string | boolean | undefined,
-): Promise<Array<"antigravity" | "cursor" | "claude" | "copilot"> | undefined> {
+): Promise<Array<"antigravity" | "cursor" | "claude" | "copilot" | "commandcode"> | undefined> {
   if (typeof raw !== "string" || !raw.trim()) return undefined;
   const { HARNESS_IDS } = await import("./agent-integration.ts");
   const aliases: Record<string, (typeof HARNESS_IDS)[number]> = {
@@ -147,6 +147,7 @@ async function parseHarnessFlag(
     "claude-code": "claude",
     copilot: "copilot",
     vscode: "copilot",
+    commandcode: "commandcode",
   };
   const parts = raw
     .split(",")
@@ -226,6 +227,9 @@ async function main(): Promise<number> {
         ...report.changes.map(
           (c) => `  - [${c.action}] ${c.path}${c.reason ? ` — ${c.reason}` : ""}`,
         ),
+        ...(report.warnings && report.warnings.length > 0
+          ? ["", "⚠ Advertencias de conflicto:", ...report.warnings.map((w) => `  - ${w}`)]
+          : []),
         "",
       ].join("\n"),
     );
