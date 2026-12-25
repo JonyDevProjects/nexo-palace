@@ -391,6 +391,7 @@ export async function ingestDocuments(
         contentHash: hashOf(section.content),
       }));
       replaceChunks(db, docNodeId, docChunks);
+      chunks.push(...docChunks);
       chunkCount += docChunks.length;
     }
 
