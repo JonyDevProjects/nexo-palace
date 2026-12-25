@@ -327,6 +327,13 @@ export async function search(
   for (const [id, { chunk }] of lexical) allChunks.set(id, chunk);
   for (const [id, chunk] of vectorChunks) allChunks.set(id, chunk);
 
+  // Mapa de contenido normalizado → mejor resultado por contenido (dedup).
+  const bestByContent = new Map<string, SearchResult>();
+
+  function _normalizeContent(s: string): string {
+    return s.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+  }
+
   const results: SearchResult[] = [];
   for (const [chunkId, score] of scores) {
     const chunk = allChunks.get(chunkId);
@@ -354,7 +361,7 @@ export async function search(
       // Ignorar errores de parsing de meta: no debe romper la búsqueda.
     }
 
-    results.push({
+    const r: SearchResult = {
       chunkId,
       nodeId: chunk.node_id,
       nodeType: chunk.type,
@@ -372,16 +379,27 @@ export async function search(
       distance: vec ? vec.distance : null,
       literal: literalHits.has(chunkId),
       requirementIds: chunk.req_ids ? chunk.req_ids.split(",").filter(Boolean) : [],
-    });
+    };
+    results.push(r);
+
+    // Deduplicar por contenido normalizado: mantiene solo el mejor score.
+    const key = _normalizeContent(chunk.content);
+    const existing = bestByContent.get(key);
+    if (!existing || r.score > existing.score) {
+      bestByContent.set(key, r);
+    }
   }
 
+  // --- 6. Ordenación de los resultados deduplicados ------------------------
+  const deduped = Array.from(bestByContent.values());
+
   if (sortMode === "recent") {
-    results.sort((a, b) => {
+    deduped.sort((a, b) => {
       const cmp = (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "");
       return cmp !== 0 ? cmp : b.score - a.score;
     });
   } else {
-    results.sort((a, b) => b.score - a.score);
+    deduped.sort((a, b) => b.score - a.score);
   }
-  return results.slice(0, limit);
+  return deduped.slice(0, limit);
 }
