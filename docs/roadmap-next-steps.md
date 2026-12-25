@@ -1,7 +1,7 @@
 # Roadmap y Próximos Pasos — Nexo-Palace
 
-**Estado actual:** `@ijonydev/nexo-palace@0.7.0` (en preparación en `feature/t1-t3-gitflow-governance`)  
-**Última actualización:** 22 de Diciembre de 2026
+**Estado actual:** `@ijonydev/nexo-palace@0.7.5` (publicable desde `develop`/`main`)  
+**Última actualización:** 25 de Diciembre de 2026
 
 Este documento consolida todo lo pendiente recogido en [session-audit-2025-11-13.md](./session-audit-2025-11-13.md) y [README.md](../README.md), junto con la estrategia detallada para evolucionar la detección de requisitos y convenciones (`taste`) en la versión **`v0.2.0`**.
 
@@ -231,6 +231,19 @@ La directiva genérica de "tool steering" actual (sección 4.8) asume un routing
 - **Documentación técnica:**
   - Especificación formal en `docs/specs/ADV-adaptive-routing.md`.
   - Hallazgo persistente vía `memory_record_decision` con tags `benchmark,routing,memory-active,adaptive-efficiency,per-project`.
+
+### 4.10. Refinamiento Post-Benchmark `v0.7.5` (Decisiones en `trace`, Granularidad `taste` y Harness CommandCode) ✅ v0.7.6
+
+Derivado de la auditoría A/B `v0.7.0` vs `v0.7.5` vs `no-mcp` ejecutada con 12 workers reales de `commandcode` en Herdr + suite determinista multi-proyecto (`nexo-palace`, `TSI_Project_G1`, `nuclear`), donde `v0.7.5` alcanzó **12/12 (100%) Ground Truth** y **-58.0% latencia (2.38× más rápido)** frente a `no-mcp`, se implementaron y validaron en `v0.7.6` las 3 mejoras (plus coerción numérica MCP en `src/server.ts`):
+
+- [x] **4.10.1 — Preservar referencias de `docs/decisions.md` en `memory_trace` (`src/trace.ts`, `src/extract-code.ts`, `src/ingest-docs.ts`):**
+  - El cap de P3 sobre aristas `path-mention` débiles (`origin: 'inferred'`) redujo el payload un `-39.2%` eliminando ruido como `CHANGELOG.md`, pero también filtró `docs/decisions.md` cuando solo menciona un archivo por ruta.
+  - Marcar referencias originadas en `decisionsFile` (`docs/decisions.md`) como `origin: 'extracted'` (y conservar top-2 referencias de decisiones como respaldo) manteniendo el filtrado de ruido en el resto de documentos (`-32.4%` bytes frente a `0.7.0`).
+- [x] **4.10.2 — Granularidad por regla en `Confidence:` de `taste.md` (`src/taste-confidence.ts`, `src/ingest-docs.ts`, `src/query.ts`):**
+  - Fragmenta cada regla de `.commandcode/taste/*.md` en nodos/chunks independientes (`taste:<path>:rule:<idx>`) con su propia `confidence` en `meta`, rankeando `0.95` por encima de `0.25` dentro del mismo archivo (Δ exacto `+0.105`).
+- [x] **4.10.3 — Prioridad de directivas MCP y detección de conflictos en harness CommandCode (`src/agent-integration.ts`, `src/cli.ts`, `src/server.ts`):**
+  - Añadido harness `commandcode` a `init-agent` emitiendo `.commandcode/taste/nexo-palace-routing.md` (`Confidence: 0.99`), actualizando `AGENTS.md` y permisos MCP en `.commandcode/settings.json`, y detectando/advirtiendo reglas contradictorias en `.commandcode/taste/*.md`.
+  - Añadida coerción numérica (`z.coerce.number()`) en `src/server.ts` (`limit`, `depth`, `maxHops`) para evitar errores `-32602` cuando modelos LLM serializan enteros como strings.
 
 ---
 

@@ -11,9 +11,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import {
+  buildCommandCodeRoutingTasteMd,
+  detectCommandCodeTasteConflicts,
   detectHarnesses,
   ensureGitAttributes,
   ensurePackageScripts,
@@ -431,5 +433,107 @@ describe("agent-integration", () => {
     });
     expect(loopGuardRes.status).toBe(0);
     expect(loopGuardRes.stdout).toBe("");
+  });
+
+  it("commandcode harness generates P4 taste routing, AGENTS.md block, and settings.json with MCP permissions", () => {
+    const dir = makeTempDir();
+    mkdirSync(join(dir, ".git", "hooks"), { recursive: true });
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({ name: "cmdcode-test-project" }, null, 2),
+      "utf8",
+    );
+
+    // Pre-populate settings.json to test preservation of existing entries
+    const settingsPath = join(dir, ".commandcode", "settings.json");
+    mkdirSync(dirname(settingsPath), { recursive: true });
+    writeFileSync(
+      settingsPath,
+      JSON.stringify({ permissions: { allow: ["existing__perm"] } }),
+      "utf8",
+    );
+
+    const report = initAgentIntegration(dir, {
+      harnesses: ["commandcode"],
+      scripts: false,
+      gitHooks: false,
+    });
+
+    // Verify routing file generated with P4 Intent Routing and Confidence 0.99
+    const tasteFile = join(dir, ".commandcode", "taste", "nexo-palace-routing.md");
+    expect(existsSync(tasteFile)).toBe(true);
+    const tasteContent = readFileSync(tasteFile, "utf8");
+    expect(tasteContent).toContain("P4 Intent Routing");
+    expect(tasteContent).toContain("Confidence: 0.99");
+    expect(tasteContent).toContain("memory_trace");
+    expect(tasteContent).toContain("memory_path");
+    expect(tasteContent).toContain("memory_status");
+    expect(tasteContent).toContain("memory_drift");
+    expect(tasteContent).toContain("memory_query");
+    expect(tasteContent).toContain("memory_map");
+    expect(tasteContent).toContain("memory_record_decision");
+
+    // Verify AGENTS.md was updated with nexo-palace managed block
+    const agentsPath = join(dir, "AGENTS.md");
+    expect(existsSync(agentsPath)).toBe(true);
+    const agentsContent = readFileSync(agentsPath, "utf8");
+    expect(agentsContent).toContain("<!-- nexo-palace:start -->");
+    expect(agentsContent).toContain("Memoria Activa del Proyecto (cmdcode-test-project)");
+
+    // Verify settings.json preserves existing allow entries and adds MCP ones
+    const settings = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown>;
+    const allow = settings.permissions?.allow;
+    expect(Array.isArray(allow)).toBe(true);
+    const allowArr = allow as string[];
+    expect(allowArr).toContain("existing__perm");
+    expect(allowArr).toContain("mcp__nexo-palace__memory_status");
+    expect(allowArr).toContain("mcp__nexo-palace__memory_drift");
+    expect(allowArr).toContain("mcp__nexo-palace__memory_query");
+    expect(allowArr).toContain("mcp__nexo-palace__memory_trace");
+    expect(allowArr).toContain("mcp__nexo-palace__memory_path");
+    expect(allowArr).toContain("mcp__nexo-palace__memory_map");
+    expect(allowArr).toContain("mcp__nexo-palace__memory_record_decision");
+  });
+
+  it("detectCommandCodeTasteConflicts detects conflicting CLI-over-MCP rules", () => {
+    const dir = makeTempDir();
+    const tasteDir = join(dir, ".commandcode", "taste");
+    mkdirSync(tasteDir, { recursive: true });
+    writeFileSync(
+      join(tasteDir, "taste.md"),
+      "# My preferences\n\n- In the nexo-palace project, always prioritize using the CLI over other approaches (MCP, servers, etc.). Confidence: 0.9\n",
+      "utf8",
+    );
+
+    const warnings = detectCommandCodeTasteConflicts(dir);
+    expect(warnings.length).toBeGreaterThan(0);
+    expect(warnings[0]).toContain(".commandcode/taste/taste.md");
+    expect(warnings[0]).toContain("prioritize");
+    expect(warnings[0]).toContain("CLI");
+    expect(warnings[0]).toContain("MCP");
+  });
+
+  it("detectCommandCodeTasteConflicts has no false positives for non-conflicting rules", () => {
+    const dir = makeTempDir();
+    const tasteDir = join(dir, ".commandcode", "taste");
+    mkdirSync(tasteDir, { recursive: true });
+    writeFileSync(
+      join(tasteDir, "taste.md"),
+      "# Preferences\n\n## TypeScript\n- Use strict mode.\n- Use const instead of let.\n\n## Design\n- Prioritize accessibility in all UI components. Confidence: 0.95\n",
+      "utf8",
+    );
+
+    const warnings = detectCommandCodeTasteConflicts(dir);
+    expect(warnings.length).toBe(0);
+  });
+
+  it("buildCommandCodeRoutingTasteMd includes Gitflow rule when enabled", () => {
+    const content = buildCommandCodeRoutingTasteMd("test-app", "nxpl", {
+      gitflow: { isGitflow: true, protectedBranches: ["main", "develop"] },
+    });
+    expect(content).toContain("Gitflow Governance");
+    expect(content).toContain("main");
+    expect(content).toContain("develop");
+    expect(content).toContain("Confidence: 0.99");
   });
 });

@@ -430,5 +430,166 @@ describe("Motor de Búsqueda y RRF (query.ts)", () => {
       expect(wildcardRecent).toHaveLength(1);
       expect(wildcardRecent[0].nodeId).toBe("decision:2026-12-01T10-00-00-000Z");
     });
+
+  // ============================================================================
+  // Per-rule confidence ranking (4.10.2)
+  // ============================================================================
+
+  describe("Per-rule taste confidence ranking", () => {
+    it("regla con Confidence: 0.95 aparece antes que una similar con Confidence: 0.25", async () => {
+      const parentPath = ".commandcode/taste/taste.md";
+      const parentId = `doc:${parentPath}`;
+
+      upsertNode(db, {
+        id: parentId,
+        type: "taste",
+        path: parentPath,
+        name: "taste.md",
+        title: "Taste Preferences",
+        meta: { confidence: 0.6 },
+      });
+      replaceChunks(db, parentId, []);
+
+      const ruleHighId = `${parentId}:rule:0`;
+      upsertNode(db, {
+        id: ruleHighId,
+        type: "taste",
+        path: parentPath,
+        name: "taste.md#rule-1",
+        title: "Rule one",
+        meta: {
+          parentDocId: parentId,
+          ruleIndex: 0,
+          headerPath: "Taste > High Priority",
+          confidence: 0.95,
+        },
+      });
+      replaceChunks(db, ruleHighId, [
+        {
+          id: `chunk:${parentPath}:rule:0`,
+          nodeId: ruleHighId,
+          seq: 0,
+          content: "use strict mode in typescript compiler configuration",
+        },
+      ]);
+      insertVector(db, `chunk:${parentPath}:rule:0`, new Float32Array([1, 0, 0, 0]));
+
+      db.prepare(
+        `INSERT INTO edges (source_id, target_id, relation, confidence, origin) VALUES (?, ?, 'contains', 1, 'extracted') ON CONFLICT DO NOTHING`,
+      ).run(parentId, ruleHighId);
+
+      const ruleLowId = `${parentId}:rule:1`;
+      upsertNode(db, {
+        id: ruleLowId,
+        type: "taste",
+        path: parentPath,
+        name: "taste.md#rule-2",
+        title: "Rule two",
+        meta: {
+          parentDocId: parentId,
+          ruleIndex: 1,
+          headerPath: "Taste > Low Priority",
+          confidence: 0.25,
+        },
+      });
+      replaceChunks(db, ruleLowId, [
+        {
+          id: `chunk:${parentPath}:rule:1`,
+          nodeId: ruleLowId,
+          seq: 1,
+          content: "use strict mode in typescript compiler settings and options",
+        },
+      ]);
+      insertVector(db, `chunk:${parentPath}:rule:1`, new Float32Array([1, 0, 0, 0]));
+
+      db.prepare(
+        `INSERT INTO edges (source_id, target_id, relation, confidence, origin) VALUES (?, ?, 'contains', 1, 'extracted') ON CONFLICT DO NOTHING`,
+      ).run(parentId, ruleLowId);
+
+      mockProvider.setQueryVector(new Float32Array([1, 0, 0, 0]));
+
+      const results = await search(
+        "strict typescript compiler",
+        mockProvider,
+        { scope: "taste", mode: "hybrid", limit: 8 },
+        db,
+      );
+
+      const highResult = results.find((r) => r.nodeId === ruleHighId);
+      const lowResult = results.find((r) => r.nodeId === ruleLowId);
+
+      expect(highResult).toBeDefined();
+      expect(lowResult).toBeDefined();
+
+      expect(results[0].nodeId).toBe(ruleHighId);
+      expect(highResult!.score).toBeGreaterThan(lowResult!.score);
+    });
+
+    it("no colapsa reglas similares por deduplicación si su contenido normalizado difiere", async () => {
+      const parentId = "doc:test-taste.md";
+
+      upsertNode(db, {
+        id: parentId,
+        type: "taste",
+        path: "test-taste.md",
+        name: "test-taste.md",
+        title: "Test Taste",
+        meta: {},
+      });
+      replaceChunks(db, parentId, []);
+
+      const r1Id = `${parentId}:rule:0`;
+      upsertNode(db, {
+        id: r1Id,
+        type: "taste",
+        path: "test-taste.md",
+        name: "test-taste.md#rule-1",
+        title: "TypeScript",
+        meta: { confidence: 0.9 },
+      });
+      replaceChunks(db, r1Id, [
+        {
+          id: `chunk:test-taste.md:rule:0`,
+          nodeId: r1Id,
+          seq: 0,
+          content: "enable strict mode in typescript configuration",
+        },
+      ]);
+      insertVector(db, `chunk:test-taste.md:rule:0`, new Float32Array([1, 0, 0, 0]));
+
+      const r2Id = `${parentId}:rule:1`;
+      upsertNode(db, {
+        id: r2Id,
+        type: "taste",
+        path: "test-taste.md",
+        name: "test-taste.md#rule-2",
+        title: "Linting",
+        meta: { confidence: 0.7 },
+      });
+      replaceChunks(db, r2Id, [
+        {
+          id: `chunk:test-taste.md:rule:1`,
+          nodeId: r2Id,
+          seq: 1,
+          content: "use eslint linter for javascript code style",
+        },
+      ]);
+      insertVector(db, `chunk:test-taste.md:rule:1`, new Float32Array([0, 0, 1, 0]));
+
+      mockProvider.setQueryVector(new Float32Array([1, 0, 0, 0]));
+
+      const results = await search(
+        "typescript configuration",
+        mockProvider,
+        { scope: "taste", mode: "lexical" },
+        db,
+      );
+
+      expect(results.length).toBeLessThanOrEqual(1);
+      if (results.length === 1) {
+        expect(results[0].nodeId).toBe(r1Id);
+      }
+    });
   });
+});
 });

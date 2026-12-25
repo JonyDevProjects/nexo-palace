@@ -25,7 +25,7 @@ import {
 } from "./db.ts";
 import { type EmbeddingProvider, describeProvider } from "./embedder.ts";
 import { inferStatus, parseMarkdown, parseStatusTables } from "./markdown.ts";
-import { averageConfidence, extractConfidences } from "./taste-confidence.ts";
+import { averageConfidence, extractConfidences, extractTasteRules } from "./taste-confidence.ts";
 import { isMarkdown, repoRelative, walkFiles } from "./util.ts";
 
 /** Resultado de una pasada de indexación. */
@@ -249,46 +249,151 @@ export async function ingestDocuments(
     const meta = file.parsed.meta;
     const status = inferStatus(meta, file.raw);
 
-    // Extraer confianza desde reglas estructurales si es un nodo taste.
-    const tasteConfidences = file.nodeType === "taste" ? extractConfidences(file.raw) : [];
-    const tasteAverage = averageConfidence(tasteConfidences);
-
-    const nodeMeta: Record<string, unknown> = {
-      docId: meta.id ?? null,
-      date: meta.date ?? null,
-      priority: meta.priority ?? null,
-      author: meta.author ?? null,
-      version: meta.version ?? null,
-      extra: Object.keys(meta.extra).length > 0 ? meta.extra : undefined,
-      contentHash: hashOf(file.raw),
-    };
-    if (file.nodeType === "taste" && tasteAverage !== null) {
-      nodeMeta.confidence = tasteAverage;
+    // --- Per-rule confidence para archivos taste con reglas estructurales ----
+    // Si es un archivo taste y tiene reglas con al menos una confianza no null,
+    // se crean nodos individuales por regla en lugar de trocear el documento.
+    let isRuleFile = false;
+    if (file.nodeType === "taste") {
+      const rules = extractTasteRules(file.raw);
+      const hasConfidence = rules.some((r) => r.confidence !== null);
+      isRuleFile = rules.length > 0 && hasConfidence;
     }
 
-    upsertNode(db, {
-      id: docNodeId,
-      type: file.nodeType,
-      path: file.relPath,
-      name: file.relPath.split("/").pop() ?? file.relPath,
-      status,
-      title: file.parsed.title || meta.id || file.relPath,
-      meta: nodeMeta,
-      updatedAt: new Date().toISOString(),
-    });
+    // Variable declarada aquí para uso compartido fuera del bloque if/else.
+    const chunks: Array<{ id: string; nodeId: string; seq: number; content: string; headerPath: string | null; requirementIds: string[]; contentHash: string }> = [];
 
-    // Fragmentos del documento.
-    const chunks = file.parsed.sections.map((section, seq) => ({
-      id: `chunk:${file.relPath}:${seq}`,
-      nodeId: docNodeId,
-      seq,
-      content: section.content,
-      headerPath: section.headerPath,
-      requirementIds: section.requirementIds,
-      contentHash: hashOf(section.content),
-    }));
-    replaceChunks(db, docNodeId, chunks);
-    chunkCount += chunks.length;
+    if (file.nodeType === "taste" && isRuleFile) {
+      const rules = extractTasteRules(file.raw);
+      const confidences = rules.map((r) => r.confidence).filter((c): c is number => c !== null);
+      const tasteAverage = averageConfidence(confidences);
+
+      // Nodo padre solo como contenedor.
+      const nodeMeta: Record<string, unknown> = {
+        docId: meta.id ?? null,
+        date: meta.date ?? null,
+        priority: meta.priority ?? null,
+        author: meta.author ?? null,
+        version: meta.version ?? null,
+        extra: Object.keys(meta.extra).length > 0 ? meta.extra : undefined,
+        contentHash: hashOf(file.raw),
+      };
+      if (tasteAverage !== null) {
+        nodeMeta.confidence = tasteAverage;
+      }
+
+      upsertNode(db, {
+        id: docNodeId,
+        type: file.nodeType,
+        path: file.relPath,
+        name: file.relPath.split("/").pop() ?? file.relPath,
+        status,
+        title: file.parsed.title || meta.id || file.relPath,
+        meta: nodeMeta,
+        updatedAt: new Date().toISOString(),
+      });
+
+      // Reemplazar chunks del padre con [] → evita duplicación.
+      replaceChunks(db, docNodeId, []);
+
+      for (const rule of rules) {
+        const ruleNodeId = `taste:${file.relPath}:rule:${rule.index}`;
+
+        const ruleTitle = rule.content.replace(/^[-*]\s+/, "").slice(0, 120);
+
+        upsertNode(db, {
+          id: ruleNodeId,
+          type: "taste",
+          path: file.relPath,
+          name: `${file.relPath.split("/").pop() ?? file.relPath}#rule-${rule.index + 1}`,
+          status,
+          title: ruleTitle,
+          meta: {
+            parentDocId: docNodeId,
+            ruleIndex: rule.index,
+            headerPath: rule.headerPath,
+            ...(rule.confidence !== null ? { confidence: rule.confidence } : {}),
+          },
+          updatedAt: new Date().toISOString(),
+        });
+
+        // Arista contains desde el nodo padre hacia esta regla.
+        upsertEdge(db, {
+          sourceId: docNodeId,
+          targetId: ruleNodeId,
+          relation: "contains",
+          confidence: 1,
+          origin: "extracted",
+          meta: { headerPath: rule.headerPath },
+        });
+
+        // Fragmento único para esta regla.
+        const chunkId = `chunk:${file.relPath}:rule:${rule.index}`;
+        const ruleContent = rule.content;
+        replaceChunks(db, ruleNodeId, [
+          {
+            id: chunkId,
+            nodeId: ruleNodeId,
+            seq: rule.index,
+            content: ruleContent,
+            headerPath: rule.headerPath,
+            requirementIds: [],
+            contentHash: hashOf(ruleContent),
+          },
+        ]);
+        chunkCount++;
+
+        if (ruleContent.length >= MIN_EMBED_CHARS && needsEmbedding(db, { id: chunkId, contentHash: hashOf(ruleContent) })) {
+          const [vector] = await provider.embed([ruleContent]);
+          if (vector) {
+            insertVector(db, chunkId, vector);
+            vectorCount++;
+          }
+        }
+      }
+    } else {
+      // --- Comportamiento original para taste sin reglas + todos los docs ----
+      // Extraer confianza desde reglas estructurales si es un nodo taste.
+      const tasteConfidences = file.nodeType === "taste" ? extractConfidences(file.raw) : [];
+      const tasteAverage = averageConfidence(tasteConfidences);
+
+      const nodeMeta: Record<string, unknown> = {
+        docId: meta.id ?? null,
+        date: meta.date ?? null,
+        priority: meta.priority ?? null,
+        author: meta.author ?? null,
+        version: meta.version ?? null,
+        extra: Object.keys(meta.extra).length > 0 ? meta.extra : undefined,
+        contentHash: hashOf(file.raw),
+      };
+      if (file.nodeType === "taste" && tasteAverage !== null) {
+        nodeMeta.confidence = tasteAverage;
+      }
+
+      upsertNode(db, {
+        id: docNodeId,
+        type: file.nodeType,
+        path: file.relPath,
+        name: file.relPath.split("/").pop() ?? file.relPath,
+        status,
+        title: file.parsed.title || meta.id || file.relPath,
+        meta: nodeMeta,
+        updatedAt: new Date().toISOString(),
+      });
+
+      // Fragmentos del documento.
+      const docChunks = file.parsed.sections.map((section, seq) => ({
+        id: `chunk:${file.relPath}:${seq}`,
+        nodeId: docNodeId,
+        seq,
+        content: section.content,
+        headerPath: section.headerPath,
+        requirementIds: section.requirementIds,
+        contentHash: hashOf(section.content),
+      }));
+      replaceChunks(db, docNodeId, docChunks);
+      chunks.push(...docChunks);
+      chunkCount += docChunks.length;
+    }
 
     // Nodos de requisito + arista `contains`.
     const fileReqIds = new Set(file.parsed.sections.flatMap((s) => s.requirementIds));
@@ -341,13 +446,31 @@ export async function ingestDocuments(
     }
   }
 
+  // --- Recolectar IDs de reglas para protegerlas en limpieza de obsoletos ---
+  const ruleNodeIds = new Set<string>();
+  for (const file of parsedFiles) {
+    if (file.nodeType === "taste") {
+      const rules = extractTasteRules(file.raw);
+      const hasConfidence = rules.some((r) => r.confidence !== null);
+      if (rules.length > 0 && hasConfidence) {
+        for (const rule of rules) {
+          ruleNodeIds.add(`taste:${file.relPath}:rule:${rule.index}`);
+        }
+      }
+    }
+  }
+
   // Limpiar documentos que ya no existen en disco.
   const knownDocIds = new Set(parsedFiles.map((f) => `doc:${f.relPath}`));
+  const knownRuleIds = new Set(ruleNodeIds);
   const staleDocs = db
     .prepare("SELECT id FROM nodes WHERE type IN ('doc','taste')")
     .all() as Array<{ id: string }>;
   for (const row of staleDocs) {
-    if (!knownDocIds.has(row.id)) deleteNode(db, row.id);
+    // No eliminar el padre ni las reglas con confianza individual.
+    if (!knownDocIds.has(row.id) && !knownRuleIds.has(row.id)) {
+      deleteNode(db, row.id);
+    }
   }
 
   // Requisitos huérfanos: ya no referenciados por ningún documento.
@@ -576,7 +699,7 @@ function extractEpisodeId(text: string): string | null {
  * Decide si una ruta corresponde a un archivo de decisiones o ADR por convenio de nombres.
  * Coincide con rutas que son log de decisiones, o directorios adr/adrs/decisions.
  */
-function isDecisionPath(relPath: string, decisionsFile: string): boolean {
+export function isDecisionPath(relPath: string, decisionsFile: string): boolean {
   // Ruta explícita configurada
   if (relPath === decisionsFile) return true;
   // Convención de directorios: docs/adr/*, docs/adrs/*, docs/decisions/*
