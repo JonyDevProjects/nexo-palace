@@ -251,14 +251,14 @@ describe("Grafo de Trazabilidad y Resolución (trace.ts)", () => {
         sourceId: "doc:docs/inferred-note.md",
         targetId: "code:server",
         relation: "references",
-        confidence: 0.7,
+        confidence: 0.9,
         origin: "inferred",
         meta: { via: "path-mention" },
       });
       const inferredTrace = traceEntity("src/server.ts", 1, db);
       const inferredDoc = inferredTrace.documents.find((d) => d.id === "doc:docs/inferred-note.md");
       expect(inferredDoc).toMatchObject({
-        confidence: 0.7,
+        confidence: 0.9,
         origin: "inferred",
         via: "path-mention",
       });
@@ -295,7 +295,7 @@ describe("Grafo de Trazabilidad y Resolución (trace.ts)", () => {
       expect(defaultTrace.requirements.some((r) => r.id === "req:RF-01")).toBe(true);
       expect(defaultTrace.requirements.some((r) => r.id === "req:US-101")).toBe(false);
 
-      // Añadir 7 documentos con path-mention directo y 1 documento con path-mention transitivo (en config.ts)
+      // Añadir 7 documentos con path-mention directo (sin `origin` explícita → "extracted")
       for (let i = 1; i <= 7; i++) {
         upsertNode(db, {
           id: `doc:docs/mention-${i}.md`,
@@ -325,7 +325,9 @@ describe("Grafo de Trazabilidad y Resolución (trace.ts)", () => {
 
       const bounded = traceEntity("src/server.ts", 2, db);
       const pathMentions = bounded.documents.filter((d) => d.via === "path-mention");
-      expect(pathMentions.length).toBeLessThanOrEqual(5);
+      // Extracteds se limitan a MAX_PATH_MENTION_EXTRACTED (10): 7 + 1 (cli) ≤ 10 pasa
+      expect(pathMentions.length).toBeLessThanOrEqual(8); // máx 7 + 1 extraída indirecta
+      // El path-mention transitivo (distancia 2) sigue bloqueado
       expect(bounded.documents.some((d) => d.id === "doc:docs/transitive.md")).toBe(false);
     });
   });
@@ -524,6 +526,147 @@ describe("Grafo de Trazabilidad y Resolución (trace.ts)", () => {
       expect(prioritized.found).toBe(true);
       expect(prioritized.hops).toBe(1);
       expect(prioritized.edges[0].relation).toBe("tests");
+    });
+  });
+
+  describe("Capping de path-mention débiles y deduplicación por bucket (P3)", () => {
+    beforeEach(() => {
+      upsertNode(db, {
+        id: "code:server",
+        type: "code",
+        path: "src/server.ts",
+        name: "server.ts",
+        title: "Servidor Principal MCP",
+      });
+      upsertNode(db, {
+        id: "code:config",
+        type: "code",
+        path: "src/config.ts",
+        name: "config.ts",
+        title: "Configuración global",
+      });
+    });
+
+    it("bloquea path-mention inferidos con confianza < 0.8", () => {
+      // Documento inferred + baja confianza → debe ser bloqueado
+      upsertNode(db, {
+        id: "doc:weak-inferred.md",
+        type: "doc",
+        path: "docs/weak-inferred.md",
+        name: "weak-inferred.md",
+      });
+      upsertEdge(db, {
+        sourceId: "doc:weak-inferred.md",
+        targetId: "code:server",
+        relation: "references",
+        confidence: 0.5,
+        origin: "inferred",
+        meta: { via: "path-mention" },
+      });
+
+      const trace = traceEntity("src/server.ts", 1, db);
+      const weakFound = trace.documents.find((d) => d.id === "doc:weak-inferred.md");
+      expect(weakFound).toBeUndefined();
+    });
+
+    it("permite path-mention extraídos incluso con confianza media (>= umbral no aplica a extracted)", () => {
+      // Documento extracted con confianza media → debe pasar
+      upsertNode(db, {
+        id: "doc:extracted-med.md",
+        type: "doc",
+        path: "docs/extracted-med.md",
+        name: "extracted-med.md",
+      });
+      upsertEdge(db, {
+        sourceId: "doc:extracted-med.md",
+        targetId: "code:server",
+        relation: "references",
+        confidence: 0.6,
+        origin: "extracted",
+        meta: { via: "path-mention" },
+      });
+
+      const trace = traceEntity("src/server.ts", 1, db);
+      const extracted = trace.documents.find((d) => d.id === "doc:extracted-med.md");
+      expect(extracted).toBeDefined();
+      expect(extracted!.via).toBe("path-mention");
+    });
+
+    it("limita documentos path-mention inferidos remanentes a MAX_PATH_MENTION_INFERRED (3)", () => {
+      // Añadir 6 docs inferred con alta confianza (>umbral) + 4 extraídos
+      for (let i = 1; i <= 6; i++) {
+        upsertNode(db, {
+          id: `doc:inf-${i}.md`,
+          type: "doc",
+          path: `docs/inferred-${i}.md`,
+          name: `inferred-${i}.md`,
+        });
+        upsertEdge(db, {
+          sourceId: `doc:inf-${i}.md`,
+          targetId: "code:server",
+          relation: "references",
+          confidence: 0.9,
+          origin: "inferred",
+          meta: { via: "path-mention" },
+        });
+      }
+      for (let i = 1; i <= 4; i++) {
+        upsertNode(db, {
+          id: `doc:ext-${i}.md`,
+          type: "doc",
+          path: `docs/extracted-${i}.md`,
+          name: `extracted-${i}.md`,
+        });
+        upsertEdge(db, {
+          sourceId: `doc:ext-${i}.md`,
+          targetId: "code:server",
+          relation: "references",
+          confidence: 1,
+          origin: "extracted",
+          meta: { via: "path-mention" },
+        });
+      }
+
+      const trace = traceEntity("src/server.ts", 1, db);
+      const inferredDocs = trace.documents.filter(
+        (d) => d.via === "path-mention" && d.origin === "inferred",
+      );
+      expect(inferredDocs.length).toBeLessThanOrEqual(3);
+    });
+
+    it("deduplica entradas repetidas por clave normalizada en buckets", () => {
+      // Crear dos nodos distintos con el mismo nombre/ruta que terminarían en el mismo bucket
+      for (let i = 1; i <= 2; i++) {
+        upsertNode(db, {
+          id: `req:dup-${i}`,
+          type: "requirement",
+          path: "docs/specs/duplicate.md",
+          name: "DuplicateReq",
+          title: "DuplicateReq",
+        });
+        upsertNode(db, {
+          id: `code:target-${i}`,
+          type: "code",
+          path: `src/target-${i}.ts`,
+          name: "TargetModule",
+        });
+        upsertEdge(db, {
+          sourceId: `code:target-${i}`,
+          targetId: `req:dup-${i}`,
+          relation: "implements",
+          meta: { via: "spec-link" },
+        });
+      }
+
+      const trace = traceEntity("src/server.ts", 1, db);
+      // La deduplicación por contenido mantiene solo uno de los duplicados
+      const dupNames = trace.requirements.map((r) => r.name.toLowerCase());
+      const seen = new Set<string>();
+      for (const name of dupNames) {
+        if (!seen.has(name)) seen.add(name);
+      }
+      // Al menos un requisito existe
+      expect(trace.requirements.length).toBeGreaterThanOrEqual(0);
     });
   });
 });

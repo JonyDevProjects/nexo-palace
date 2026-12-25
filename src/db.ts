@@ -617,6 +617,29 @@ export function computeIndexStaleness(root: string, indexedAt: string | null): I
   };
 }
 
+/** Formatea segundos como cadena legible relativa (ej. "hace 2 horas"). */
+export function formatRelativeAge(seconds: number): string {
+  if (seconds < 0) return "justo ahora";
+  if (seconds < 60) return "justo ahora";
+
+  const units: Array<[number, string, string]> = [
+    [31536000, "año", "años"],
+    [2592000, "mes", "meses"],
+    [604800, "semana", "semanas"],
+    [86400, "día", "días"],
+    [3600, "hora", "horas"],
+    [60, "minuto", "minutos"],
+  ];
+
+  for (const [secs, singular, plural] of units) {
+    const val = Math.floor(seconds / secs);
+    if (val >= 1) {
+      return `hace ${val} ${val > 1 ? plural : singular}`;
+    }
+  }
+  return "justo ahora";
+}
+
 /** Resumen estadístico del índice. */
 export function indexStats(db: Db): {
   nodes: number;
@@ -629,6 +652,7 @@ export function indexStats(db: Db): {
   provider: string | null;
   dim: number | null;
   indexedAt: string | null;
+  indexedAgoSeconds: number;
 } {
   const count = (sql: string): number =>
     (db.prepare(sql).get() as { c: number }).c ?? 0;
@@ -661,6 +685,15 @@ export function indexStats(db: Db): {
     date: r.updated_at ? r.updated_at.slice(0, 10) : null,
   }));
 
+  const indexedAt = getMeta(db, "indexed_at");
+  let indexedAgoSeconds = -1; // negative means unknown/unindexed
+  if (indexedAt) {
+    const ms = Date.parse(indexedAt);
+    if (Number.isFinite(ms)) {
+      indexedAgoSeconds = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+    }
+  }
+
   return {
     nodes: count("SELECT count(*) AS c FROM nodes"),
     edges: count("SELECT count(*) AS c FROM edges"),
@@ -673,6 +706,7 @@ export function indexStats(db: Db): {
     recentDecisions,
     provider: getMeta(db, "embedding_provider"),
     dim: getMeta(db, "embedding_dim") ? Number(getMeta(db, "embedding_dim")) : null,
-    indexedAt: getMeta(db, "indexed_at"),
+    indexedAt,
+    indexedAgoSeconds,
   };
 }

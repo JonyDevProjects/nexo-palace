@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.7.5] - 2026-12-25
+
+### Added
+- **Taste Confidence Parsing & Weighted Ranking (P1 — `src/taste-confidence.ts`, `src/ingest-docs.ts`, `src/query.ts`):**
+  - Added `extractConfidences()` and `averageConfidence()` with global regex matching (`/gi` + `matchAll`) supporting decimal (`0.0–1.0`) and integer percentage (`1–99`) formats while rejecting malformed values.
+  - Persisted average parsed confidence in `nodes.meta.confidence` when ingesting `taste` documents.
+  - Added a subtle `confidence * 0.15` ranking boost for `taste` nodes in `search()` without disrupting exact lexical identifier matches.
+  - Added unit test suite (`tests/unit/taste-confidence.test.ts`).
+- **Relative Index Age & Pretty CLI Stats (P2 — `src/db.ts`, `src/server.ts`, `src/cli.ts`):**
+  - Added `indexedAgoSeconds` to `indexStats()` and exported `formatRelativeAge()` (Spanish relative time formatting).
+  - Propagated `indexedAgoSeconds` into the `memory_status` fallback payload.
+  - Preserved valid JSON on `stdout` by default for `nxpl stats` (keeping compatibility with `scripts/ab-herdr.ts` and `src/benchmark-harness.ts`) and added `--pretty` / `--human` flags for a compact aligned summary view.
+  - Added unit tests in `tests/unit/db.test.ts` and `tests/unit/mcp-server.test.ts`.
+- **Query Deduplication & Selective Trace Capping (P3 — `src/query.ts`, `src/trace.ts`, `src/server.ts`):**
+  - Deduplicated identical chunks in `search()` by normalized content before slicing to `limit`, preserving highest score and taste confidence boost.
+  - Deduplicated entries per bucket in `traceEntity()`, kept all non-`path-mention` documents unconditionally, blocked transitive (`distance > 1`) and low-confidence inferred `path-mention` edges, and capped remaining `path-mention` docs (≤3 inferred, ≤7 extracted).
+  - Clarified `memory_query` and `memory_trace` MCP tool schema descriptions and added unit tests (`tests/unit/query-dedup.test.ts`, `tests/unit/trace.test.ts`).
+- **Benchmark-Driven Intent Routing Matrix (P4 — `src/instructions.ts`, `src/agent-integration.ts`):**
+  - Added compact benchmark-driven intent-routing guidance and concrete call examples to both `buildServerInstructions()` and `buildAgentProtocolMarkdown()` (`## 0. Matriz de Intent Routing`).
+  - Updated `tests/unit/server-instructions.test.ts` to verify routing guidance and parity.
+
+---
+
 ## [0.7.0] - 2026-12-22
 
 ### Added
