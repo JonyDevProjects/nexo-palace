@@ -337,6 +337,23 @@ export async function search(
     const lex = lexical.get(chunkId);
     const vec = vectorRank.get(chunkId);
 
+    // Boost sutil para nodos taste con metadata de confianza: eleva ligeramente la puntuación
+    // sin romper las coincidencias literales de identificadores. El factor extra es máximo 0.15,
+    // proporcional al valor de confianza almacenado en meta.
+    let boostedScore = score;
+    try {
+      const nodeMeta = db.prepare("SELECT meta FROM nodes WHERE id = ?").get(chunk.node_id) as
+        | { meta: string | null }
+        | undefined;
+      const parsed = nodeMeta?.meta ? JSON.parse(nodeMeta.meta) : null;
+      const tasteConfidence = typeof parsed?.confidence === "number" ? parsed.confidence : null;
+      if (chunk.type === "taste" && tasteConfidence !== null) {
+        boostedScore += tasteConfidence * 0.15;
+      }
+    } catch {
+      // Ignorar errores de parsing de meta: no debe romper la búsqueda.
+    }
+
     results.push({
       chunkId,
       nodeId: chunk.node_id,
@@ -348,7 +365,7 @@ export async function search(
       updatedAt: chunk.updated_at ?? null,
       headerPath: chunk.header_path,
       content: options.includeContent === false ? "" : chunk.content,
-      score: Number(score.toFixed(6)),
+      score: Number(boostedScore.toFixed(6)),
       lexicalRank: lex ? lexicalOrder.indexOf(chunkId) + 1 : null,
       vectorRank: vec ? vec.rank : null,
       bm25: lex && lex.bm25 !== 0 ? lex.bm25 : null,
