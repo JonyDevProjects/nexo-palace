@@ -576,7 +576,7 @@ function extractEpisodeId(text: string): string | null {
  * Decide si una ruta corresponde a un archivo de decisiones o ADR por convenio de nombres.
  * Coincide con rutas que son log de decisiones, o directorios adr/adrs/decisions.
  */
-function isDecisionPath(relPath: string, decisionsFile: string): boolean {
+export function isDecisionPath(relPath: string, decisionsFile: string): boolean {
   // Ruta explícita configurada
   if (relPath === decisionsFile) return true;
   // Convención de directorios: docs/adr/*, docs/adrs/*, docs/decisions/*
