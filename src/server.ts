@@ -666,6 +666,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
             provider: null,
             dim: null,
             indexedAt: null,
+            indexedAgoSeconds: -1,
             warning: rootWarning,
           };
           return {
