@@ -6,6 +6,14 @@ const PROTECTED_BRANCHES = new Set(["main", "master", "develop"]);
  * Construye el campo `instructions` del servidor MCP a partir del conjunto
  * de herramientas efectivamente habilitadas y el contexto de rama Git.
  */
+/** Compact examples embedded in the intent-routing guidance. */
+const ROUTING_EXAMPLES = `\nINTENT-ROUTING (benchmark-driven):\n` +
+  `- deep graph ops (memory_trace, memory_path, impact/dependency tracing) -> ALWAYS prefer MCP call\n` +
+  `- simple lookups/doc scans -> use memory_query(query, scope:"doc", limit:3, includeContent:false) o read directo si ya sabes el path\n` +
+  `- health/status -> memory_status({}) (NUNCA memory_trace para estado general)\n` +
+  `- ejemplos: memory_query({query:"EPC",scope:"doc",limit:3}), memory_trace({entity:"src/auth.ts",depth:1}), memory_drift({dryRun:true});\n` +
+  `- fallback CLI compacto: npx --yes @ijonydev/nexo-palace query "<q>" --scope doc --limit 3 [--no-content] | trace "<e>" --depth 1 | path "<a>" "<b>" | map --best-effort | drift --dry-run | decide --kind <decision|finding|workaround|convention>; sync-session.\n`;
+
 export function buildServerInstructions(
   enabledTools: ReadonlySet<string>,
   projectLabel: string,
@@ -33,9 +41,8 @@ export function buildServerInstructions(
   return (
     `Memoria activa ${projectLabel}. PROTOCOLO DE USO:\n` +
     lines.join("\n") +
+    ROUTING_EXAMPLES +
     gateBlock +
-    branchWarning +
-    `\nSi tu arnés no expone las tools MCP, usa el respaldo CLI: ` +
-    `npx --yes @ijonydev/nexo-palace <map|query|trace|path|stats|drift|decide|sync-session>.`
+    branchWarning
   );
 }
