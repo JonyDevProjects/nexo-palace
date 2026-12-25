@@ -345,7 +345,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
             .describe(
               "Alcance: 'all' (por defecto), 'doc', 'code', 'test', 'taste', 'requirement', 'decision' o una combinación separada por comas.",
             ),
-          limit: z.number().int().min(1).max(30).optional().describe("Máximo de resultados devueltos después de deduplicar (por defecto 8, máximo 30)."),
+          limit: z.coerce.number().int().min(1).max(30).optional().describe("Máximo de resultados devueltos después de deduplicar (por defecto 8, máximo 30)."),
           pathPrefix: z.string().optional().describe("Acota a rutas que empiezan por este prefijo (p. ej. 'docs/')."),
           sort: z
             .enum(["relevance", "recent"])
@@ -414,7 +414,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
           entity: z
             .string()
             .describe("Ruta relativa, nombre de archivo indexable (código, test, doc Markdown) o símbolo (función, clase). No aplica a JSON como 'package.json'."),
-          depth: z.number().int().min(1).max(3).optional().describe("Profundidad del recorrido (por defecto 1)."),
+          depth: z.coerce.number().int().min(1).max(3).optional().describe("Profundidad del recorrido (por defecto 1)."),
         },
       },
       async ({ entity, depth }) =>
@@ -439,7 +439,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
         inputSchema: {
           from: z.string().describe("Entidad origen (ruta, símbolo, id de requisito o test)."),
           to: z.string().describe("Entidad destino (ruta, símbolo, id de requisito o test)."),
-          maxHops: z
+          maxHops: z.coerce
             .number()
             .int()
             .min(1)
