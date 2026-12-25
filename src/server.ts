@@ -335,8 +335,8 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
         title: "Consultar la memoria del proyecto",
         description:
           "Búsqueda híbrida (semántica + léxica) sobre la documentación, el código y " +
-          "las convenciones del proyecto. Devuelve fragmentos con su ruta, " +
-          "cabecera y requisitos asociados. Úsala ANTES de explorar archivos manualmente o modificar código.",
+          "las convenciones del proyecto. Deduplica fragmentos idénticos antes de aplicar el límite. " +
+          "Úsala ANTES de explorar archivos manualmente o modificar código.",
         inputSchema: {
           query: z.string().describe("Consulta en lenguaje natural o identificadores exactos (p. ej. 'EPC-02', 'MenuEditor')."),
           scope: z
@@ -345,16 +345,16 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
             .describe(
               "Alcance: 'all' (por defecto), 'doc', 'code', 'test', 'taste', 'requirement', 'decision' o una combinación separada por comas.",
             ),
-          limit: z.number().int().min(1).max(30).optional().describe("Máximo de resultados (por defecto 8)."),
+          limit: z.number().int().min(1).max(30).optional().describe("Máximo de resultados devueltos después de deduplicar (por defecto 8, máximo 30)."),
           pathPrefix: z.string().optional().describe("Acota a rutas que empiezan por este prefijo (p. ej. 'docs/')."),
           sort: z
             .enum(["relevance", "recent"])
             .optional()
-            .describe("Criterio de ordenación: 'relevance' (por defecto, fusión RRF) o 'recent' (más recientes primero)."),
+            .describe("Criterio de ordenación: 'relevance' (por defecto, fusión RRF) o 'recent' (más recientes primero, ignora consulta vacía/wildcard)."),
           includeContent: z
             .boolean()
             .optional()
-            .describe("Si es false, omite el texto de los fragmentos para devolver referencias compactas (~80% menos tokens). Por defecto true."),
+            .describe("Si es false, omite el texto completo de los fragmentos para reducir uso de tokens (~80% menos). Devuelve solo referencias. Por defecto true."),
         },
       },
       async ({ query, scope, limit, pathPrefix, sort, includeContent }) =>
@@ -408,6 +408,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
         description:
           "Dado un archivo de código, test, documento Markdown, símbolo o requisito (p. ej. 'src/server.ts' o 'MenuEditor'), " +
           "devuelve el subgrafo de trazabilidad: requisitos, tests, convenciones de taste, documentos y dependencias directas. " +
+          "Filtra path-mention débiles y limita los resultados por señal para mantener traces compactos. " +
           "No indexa ni traza manifiestos JSON como 'package.json'.",
         inputSchema: {
           entity: z
@@ -665,6 +666,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Mcp
             provider: null,
             dim: null,
             indexedAt: null,
+            indexedAgoSeconds: -1,
             warning: rootWarning,
           };
           return {

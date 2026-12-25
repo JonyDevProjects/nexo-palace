@@ -5,6 +5,8 @@
 
 Este documento consolida todo lo pendiente recogido en [session-audit-2025-11-13.md](./session-audit-2025-11-13.md) y [README.md](../README.md), junto con la estrategia detallada para evolucionar la detección de requisitos y convenciones (`taste`) en la versión **`v0.2.0`**.
 
+Para la planificación operativa de releases, ver [`docs/prioritization-v0.7.5.md`](./prioritization-v0.7.5.md) con scoping por bump.
+
 ---
 
 ## 1. Hitos ya completados (desde v0.1.0 → v0.1.1)
@@ -117,7 +119,7 @@ Este documento consolida todo lo pendiente recogido en [session-audit-2025-11-13
 
 Hoy `nexo-palace` detecta requisitos por regex de prefijos (`RF-001`, `US-101`) y convenciones (`taste`) solo en rutas fijas (`DECISION_DIRS`). Para convivir con harnesses como **CommandCode**, **Claude Code**, **Cursor** o **Antigravity**, se proponen 5 líneas de evolución:
 
-### 4.1. Detección multi-harness de convenciones (`taste`) e integración con Herdr
+### 4.1. Detección multi-harness de convenciones (`taste`) e integración con Herdr 🔄 v0.8.0+
 Ampliar el descubridor en `src/config.ts` para reconocer automáticamente los ficheros estándar de reglas de agentes y etiquetarlos con el tipo de nodo `taste` (prioritario frente a `doc` genérico):
 - `.commandcode/taste/*.md`
 - `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`
@@ -127,22 +129,22 @@ Ampliar el descubridor en `src/config.ts` para reconocer automáticamente los fi
   - Soporte para que múltiples agentes que corran simultáneamente en paneles/workspaces de Herdr compartan una misma base de memoria viva (`.nexo-palace/memory.sqlite3`).
   - Habilitar que las decisiones registradas por un agente en un panel (`memory_record_decision`) estén inmediatamente disponibles para los agentes en los demás paneles (`memory_query`), reduciendo redundancia en swarms y equipos autónomos.
 
-### 4.2. Parseo de metadatos y ponderación por confianza (`Confidence`)
+### 4.2. Parseo de metadatos y ponderación por confianza (`Confidence`) ✅ v0.7.5
 En `.commandcode/taste/taste.md`, CommandCode registra preferencias aprendidas con un valor de confianza (ej. `- ... Confidence: 0.9`).
 - **Acción:** Parsear cada regla individualmente extrayendo `confidence` (0.0–1.0), `source` y `category` en `meta`.
 - **Impacto:** Inyectar el factor de confianza en el scoring de `memory_query` (`scope: "taste"`) para que las convenciones consolidadas (`>= 0.8`) prevalezcan sobre notas tentativas o documentación histórica.
 
-### 4.3. Aprendizaje pasivo de convenciones (estilo CommandCode)
+### 4.3. Aprendizaje pasivo de convenciones (estilo CommandCode) 🔄 v0.8.0+
 Replicar la capacidad de descubrir *taste* sin acoplarse a un único IDE/harness:
 - **Consolidación desde `episodes`:** Cuando `memory_record_decision` acumula decisiones recurrentes con etiquetas afines, sugerir o promover automáticamente una regla consolidada en `decisionsFile` / `taste`.
 - **Inferencia desde el proyecto y Git:** Detectar convenciones reales del repositorio (gestor de paquetes, framework de tests, linter, estructura de carpetas, estilo de commits) y almacenarlas como perfil base de `taste`.
 
-### 4.4. Detección de requisitos sin IDs explícitos y trazabilidad híbrida
+### 4.4. Detección de requisitos sin IDs explícitos y trazabilidad híbrida 🔄 v0.8.0+
 Muchos proyectos no numeran sus requisitos (`RF-001`), sino que usan prosa, PRDs o checklists:
 - **Detección estructural:** Extraer requisitos implícitos de secciones tituladas `## Requisitos`, `## Requirements`, `## Criterios de aceptación`, listas con checkboxes (`- [ ] ...`) e historias en lenguaje natural (*"Como \<rol\> quiero \<acción\>..."*).
 - **Trazabilidad híbrida (AST + Embeddings + Git):** Complementar los comentarios explícitos (`@implements`) con enlaces inferidos (`origin: 'inferred'`, `confidence: 0.6–0.75`) cruzando similitud semántica entre requisitos y símbolos/tests, así como referencias en `git log` (ej. `closes #12`, `feat(RF-005): ...`).
 
-### 4.5. Arquitectura modular por adaptadores (`Detectors`)
+### 4.5. Arquitectura modular por adaptadores (`Detectors`) 🔄 v0.8.0+
 Evitar que `src/markdown.ts` y `src/config.ts` crezcan con condicionales por cada formato:
 - Definir interfaces ligeras `TasteDetector` y `RequirementDetector`.
 - Implementar cada estándar como un detector independiente (`commandcode-taste`, `cursor-mdc`, `agents-md`, `adr`, `markdown-checklist`), facilitando añadir soporte a nuevos ecosistemas o herramientas mediante plugins.
@@ -153,7 +155,7 @@ Evitar que `src/markdown.ts` y `src/config.ts` crezcan con condicionales por cad
 - [x] **Consciencia de rama en el servidor MCP (`src/server.ts` / `src/instructions.ts`):** `memory_status` expone `git.branch` y `buildServerInstructions()` inyecta un `AVISO GITFLOW` cuando la rama activa es `main`, `master` o `develop`.
 - [x] **Guardarraíles en Git Hooks (`init-agent --hooks`):** `installGitHooks()` instala un bloque `pre-commit` en repositorios Gitflow que advierte (o bloquea con `strict: true`) commits directos sobre ramas protegidas.
 
-### 4.7. Detección de Malas Prácticas en Implementaciones de Agentes (Prompt Hardcoding & AST Smells)
+### 4.7. Detección de Malas Prácticas en Implementaciones de Agentes (Prompt Hardcoding & AST Smells) 🔄 v0.8.0+
 Los agentes de IA y desarrolladores de soluciones basadas en LLMs incurren frecuentemente en malas prácticas de implementación, tales como **hardcodear prompts, system prompts o directivas Markdown directamente en el cuerpo de funciones** (por ejemplo, arrays de cadenas concatenadas con `.join("\n")` o template literals extensos, como en `buildAgentProtocolMarkdown` en `src/agent-integration.ts`).
 
 Esta práctica incrementa la deuda técnica, eleva el consumo innecesario de tokens al leer código fuente, entorpece la internacionalización/versionado de instrucciones y acopla la lógica de negocio con la formulación de prompts. Investigar cómo la memoria activa y el motor de Nexo-Palace pueden detectar y guiar la resolución de este anti-patrón:
@@ -174,26 +176,61 @@ Esta práctica incrementa la deuda técnica, eleva el consumo innecesario de tok
 - **Superficie MCP y CLI de Calidad (`nxpl audit` / `memory_audit`):**
   - Evaluar la exposición de una herramienta MCP de auditoría que los agentes puedan ejecutar antes de cerrar sus tareas, validando que el código recién escrito respete las directivas arquitectónicas y no introduzca prompts hardcodeados.
 
-### 4.8. Optimización de Eficiencia, Coste de Tokens y Calidad de Respuestas en Harnesses (Tool Steering & Payload Compactness)
+### 4.8. Optimización de Eficiencia, Coste de Tokens y Calidad de Respuestas en Harnesses (Tool Steering & Payload Compactness) ✅ v0.7.5
 A partir de la comparativa empírica de consumo y precisión de respuestas entre agentes para consultas de estado y arquitectura, se identificó un patrón de ineficiencia por sobre-uso de herramientas y dispersión de contexto (hasta +20% en tokens y degradación de frescura):
 
-- **Enrutamiento por Intención en Directivas y Protocolos (`src/agent-integration.ts`, `src/server.ts`):**
-  - Actualizar `buildAgentProtocolMarkdown` y las `instructions` del `McpServer` con una matriz clara de decisión:
-    - *Estado y salud operativa:* Prescribir `memory_status` + `memory_drift` combinados con verificación en vivo (`git log`, `npm test`, `typecheck`). Evitar expresamente invocar `memory_trace` para preguntas de estado general.
-    - *Búsqueda documental dirigida:* Guiar a usar `memory_query(query, scope: "doc", limit: 3)` para localizar specs o roadmaps, evitando lecturas especulativas a ciegas (`Read(ROADMAP.md)`) o comandos de búsqueda manual (`find`).
-    - *Exploración de código:* Prescribir `memory_trace` con `depth: 1` acotado exclusivamente a archivos y símbolos concretos.
+- **Enrutamiento por Intención en Directivas y Protocolos (`src/agent-integration.ts`, `src/server.ts`) — P4:**
+  - Actualizar `buildAgentProtocolMarkdown` y las `instructions` del `McpServer` con una matriz clara de decisión completa y ejemplos concretos por escenario de benchmark.
   - Actualizar el hook `SessionStart` (`buildAntigravitySessionHookScript`) con una chuleta explícita de subcomandos CLI (`stats`, `drift`, `query --scope`, `trace --depth 1`) para evitar lecturas intermedias de `SKILL.md` o `--help`.
-- **Desduplicación y Fidelidad de Decisiones (`src/ingest-docs.ts`, `src/episodes.ts`):**
+- **Desduplicación y Fidelidad de Decisiones (`src/ingest-docs.ts`, `src/episodes.ts`) — P3(a):**
   - Extraer en `parseAsDecisions` el ID original de la línea `* **Episodio:** \`decision:...\`` en `docs/decisions.md` para evitar duplicar nodos (`decision:<fecha>:<titulo>` frente a `decision:<timestamp>`) en `nodes` y `chunks`.
   - Purgar la saturación de fragmentos idénticos en las respuestas de `memory_trace` y `memory_query`.
-- **Enriquecimiento Operativo de `memory_status` y `stats` (`src/server.ts`, `src/db.ts`):**
+- **Enriquecimiento Operativo de `memory_status` y `stats` (`src/server.ts`, `src/db.ts`) — P2:**
   - Incorporar en el payload de `memory_status` información viva y compacta del proyecto: rama Git activa, estado del árbol de trabajo (`dirty`), último commit (`HEAD`), versión en `package.json`, distribución de requisitos por estado (`done`, `draft`, `NEEDS_REVIEW`) y títulos de las últimas 3 decisiones registradas.
   - Resolver consultas de estado global en una única llamada MCP compacta sin necesidad de múltiples consultas suplementarias.
-- **Compactación de Respuestas y Control de Verbosidad (`src/trace.ts`, `src/query.ts`, `src/server.ts`):**
+- **Compactación de Respuestas y Control de Verbosidad (`src/trace.ts`, `src/query.ts`, `src/server.ts`) — P3(b,c,d):**
   - Ajustar la profundidad por defecto de `memory_trace` a `depth: 1` y acotar menciones débiles (`via: "path-mention"` en `documents`) para eliminar respuestas de +250 líneas.
   - Exponer y documentar oficialmente `scope: "decision"` en el schema MCP de `memory_query`.
   - Añadir soporte de ordenación temporal (`sort: "recent" | "relevance"`) y flag `includeContent: false` en `memory_query` para recuperar listados de referencias ultraligeros (-80% tokens) antes de decidir qué fragmento inspeccionar en detalle.
-  - Aclarar en el schema de `memory_trace` qué entidades son trazables (excluyendo manifiestos JSON como `package.json` para evitar consultas fallidas).
+   - Aclarar en el schema de `memory_trace` qué entidades son trazables (excluyendo manifiestos JSON como `package.json` para evitar consultas fallidas).
+
+### 4.9. Routing Adaptativo y Memoria Activa por-Proyecto (Baseline-Driven Agent Steering) 🔄 v0.8.0+
+
+Los benchmarks A/B con Herdr (Suite 3, sección 5.3 de [`AB-herdr-protocol-and-results.md`](./benchmarks/AB-herdr-protocol-and-results.md)) revelaron una divergencia sistemática: las operaciones de grafo profundo (`trace-entity`, `impact-refactor`) son **~100× más rápidas con MCP** (~240ms vs ~28s), pero las consultas documentales simples (`query-decisions`, `query-reqs`) son **más eficientes sin MCP** (menos llamadas, menor overhead de protocolo y handshake). Esto indica que la memoria activa debe adaptarse al perfil de cada proyecto, no aplicar una estrategia única.
+
+#### Problema
+La directiva genérica de "tool steering" actual (sección 4.8) asume un routing estático por tipo de consulta. En realidad, el rendimiento óptimo depende de:
+- **Complejidad del grafo del proyecto**: repositorios con muchos nodos cruzados se benefician más de MCP para traza e impacto.
+- **Patrón de acceso a decisiones/requisitos**: si los documentos son cortos (<50 líneas) y estructurados, la lectura directa es superior.
+- **Coste percibido del handshake MCP**: cada sesión introduce latencia fija que penaliza tareas triviales.
+
+#### Estrategia de implementación
+
+- **Profiler de herramientas MCP (`src/mcp-profiler.ts`):**
+  - Middleware no intrusivo que registre latencia, tool calls y resultado por tipo de operación en cada proyecto.
+  - Almacenamiento incremental en SQLite (`mcp_profile_stats`: `operation_type`, `avg_latency_ms`, `calls_count`, `mcp_vs_direct_delta`).
+  - Umbral configurable: cuando `avg_latency_ms` + overhead_handshake supera la alternativa directa, ajustar el routing.
+
+- **Motor de routing adaptativo (`src/adaptive-routing.ts`):**
+  - Clasificador binario (MCP vs. filesystem) entrenado con datos empíricos por-proyecto.
+  - Reglas por defecto basadas en hallazgos P5/Suite 3:
+    - **MCP:** `trace`, `path`, `drift`, `impact-analysis`, `dependency-graph`.
+    - **Directo:** `read-document`, `list-decisions`, `query-single-file`, `grep-pattern`.
+  - Capa de aprendizaje: el profiler recalibra las reglas periódicamente (cada 7 días o tras N operaciones).
+
+- **Benchmark de calibración por-proyecto (`nxpl bench --calibrate`):**
+  - Ejecuta 3-5 tareas representativas contra ambos brazos (MCP y directo) en un solo paso.
+  - Genera `nexo-palace.config.json#bench.calibration` con umbral óptimo detectado.
+  - Output: JSONL determinista integrable en `docs/episodes.jsonl`.
+
+- **Generación de reglas de agente adaptadas:**
+  - `buildAgentProtocolMarkdown()` inyecta el routing óptimo basado en el benchmark del proyecto, no una matriz genérica.
+  - Las reglas incluyen un `AVISO CALIBRACION` con el perfil detectado (`grafo-denso`, `doc-centric`, `mixto`).
+  - Soporte para actualización incremental sin regenerar todas las reglas existentes.
+
+- **Documentación técnica:**
+  - Especificación formal en `docs/specs/ADV-adaptive-routing.md`.
+  - Hallazgo persistente vía `memory_record_decision` con tags `benchmark,routing,memory-active,adaptive-efficiency,per-project`.
 
 ---
 

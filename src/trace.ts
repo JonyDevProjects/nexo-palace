@@ -185,14 +185,14 @@ export function traceEntity(entity: string, depth = 1, db: Db = openDb()): Trace
   }
 
   // --- Clasificación -------------------------------------------------------
-  const requirements: TraceEntry[] = [];
-  const tests: TraceEntry[] = [];
-  const documents: TraceEntry[] = [];
-  const taste: TraceEntry[] = [];
-  const dependencies: TraceEntry[] = [];
-  const dependents: TraceEntry[] = [];
-  const symbols: TraceEntry[] = [];
-  const decisions: TraceEntry[] = [];
+  let requirements: TraceEntry[] = [];
+  let tests: TraceEntry[] = [];
+  let documents: TraceEntry[] = [];
+  let taste: TraceEntry[] = [];
+  let dependencies: TraceEntry[] = [];
+  let dependents: TraceEntry[] = [];
+  let symbols: TraceEntry[] = [];
+  let decisions: TraceEntry[] = [];
 
   const nodeCache = new Map<string, NodeRow>();
   const fetchNode = (id: string): NodeRow | undefined => {
@@ -217,6 +217,9 @@ export function traceEntity(entity: string, depth = 1, db: Db = openDb()): Trace
   /** Normaliza el origen de la arista. */
   const normalizeOrigin = (raw: string | null | undefined): "extracted" | "inferred" =>
     raw === "inferred" ? "inferred" : "extracted";
+
+  // Umbral mínimo de confianza para path-mention inferidos.
+  const CONFIDENCE_THRESHOLD_PATH_MENTION = 0.8;
 
   /**
    * Añade un nodo a la lista que le corresponde por su tipo.
@@ -354,31 +357,50 @@ export function traceEntity(entity: string, depth = 1, db: Db = openDb()): Trace
     classify(other, info.relation, 1, info.outgoing, info.via, info.confidence, info.origin);
   }
 
-  const byDistance = (a: { distance: number }, b: { distance: number }): number =>
-    a.distance - b.distance;
+  // --- Capping selectivo de path-mention ------------------------------------
+  // Filtra path-mentions débiles (inferred + baja confianza), luego limita
+  // las menciones remanentes a top-N por tipo para mantener traces compactos.
+  const MAX_PATH_MENTION_INFERRED = 3;
+  const MAX_PATH_MENTION_EXTRACTED = 7;
 
-  requirements.sort(byDistance);
-  tests.sort(byDistance);
-  documents.sort((a, b) => {
-    const distDiff = a.distance - b.distance;
-    if (distDiff !== 0) return distDiff;
-    const aWeak = a.via === "path-mention" ? 1 : 0;
-    const bWeak = b.via === "path-mention" ? 1 : 0;
-    return aWeak - bWeak;
-  });
-  const MAX_PATH_MENTION_DOCS = 5;
-  let pathMentionCount = 0;
-  const compactedDocuments = documents.filter((doc) => {
-    if (doc.via !== "path-mention") return true;
-    if (doc.distance > 1) return false;
-    pathMentionCount++;
-    return pathMentionCount <= MAX_PATH_MENTION_DOCS;
-  });
-  taste.sort(byDistance);
-  dependencies.sort(byDistance);
-  dependents.sort(byDistance);
-  symbols.sort(byDistance);
-  decisions.sort(byDistance);
+  let inferredCount = 0;
+  let extractedCount = 0;
+  const filteredDocuments: TraceEntry[] = [];
+
+  for (const doc of documents) {
+    const isPM = (doc.via as string | undefined) === "path-mention";
+    if (!isPM) {
+      filteredDocuments.push(doc);
+      continue;
+    }
+
+    // Bloquear path-mentions transitivas (distance > 1).
+    if (doc.distance > 1) continue;
+
+    const confidence = (doc.confidence ?? 1) as number;
+    const isInferred = (doc.origin as string | undefined) === "inferred";
+
+    // Bloquear path-mention inferidos con confianza insuficiente.
+    if (isInferred && confidence < CONFIDENCE_THRESHOLD_PATH_MENTION) continue;
+
+    // Limitar path-mention inferidos restantes (top-N).
+    if (isInferred) {
+      inferredCount++;
+      if (inferredCount > MAX_PATH_MENTION_INFERRED) continue;
+    }
+
+    // Limitar path-mention extraídos si hay muchos (top-N).
+    if (!isInferred) {
+      extractedCount++;
+      if (extractedCount > MAX_PATH_MENTION_EXTRACTED) continue;
+    }
+
+    filteredDocuments.push(doc);
+  }
+
+  // Reordenar documentos filtrados por distancia final.
+  const byDistance = (a: { distance: number }, b: { distance: number }): number => a.distance - b.distance;
+  filteredDocuments.sort(byDistance);
 
   return {
     entity,
@@ -386,7 +408,7 @@ export function traceEntity(entity: string, depth = 1, db: Db = openDb()): Trace
     candidates: candidates.map(toTraceNode),
     requirements,
     tests,
-    documents: compactedDocuments,
+    documents: filteredDocuments,
     taste,
     dependencies,
     dependents,
