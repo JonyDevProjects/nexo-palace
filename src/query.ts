@@ -327,6 +327,13 @@ export async function search(
   for (const [id, { chunk }] of lexical) allChunks.set(id, chunk);
   for (const [id, chunk] of vectorChunks) allChunks.set(id, chunk);
 
+  // Mapa de contenido normalizado → mejor resultado por contenido (dedup).
+  const bestByContent = new Map<string, SearchResult>();
+
+  function _normalizeContent(s: string): string {
+    return s.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+  }
+
   const results: SearchResult[] = [];
   for (const [chunkId, score] of scores) {
     const chunk = allChunks.get(chunkId);
@@ -337,7 +344,24 @@ export async function search(
     const lex = lexical.get(chunkId);
     const vec = vectorRank.get(chunkId);
 
-    results.push({
+    // Boost sutil para nodos taste con metadata de confianza: eleva ligeramente la puntuación
+    // sin romper las coincidencias literales de identificadores. El factor extra es máximo 0.15,
+    // proporcional al valor de confianza almacenado en meta.
+    let boostedScore = score;
+    try {
+      const nodeMeta = db.prepare("SELECT meta FROM nodes WHERE id = ?").get(chunk.node_id) as
+        | { meta: string | null }
+        | undefined;
+      const parsed = nodeMeta?.meta ? JSON.parse(nodeMeta.meta) : null;
+      const tasteConfidence = typeof parsed?.confidence === "number" ? parsed.confidence : null;
+      if (chunk.type === "taste" && tasteConfidence !== null) {
+        boostedScore += tasteConfidence * 0.15;
+      }
+    } catch {
+      // Ignorar errores de parsing de meta: no debe romper la búsqueda.
+    }
+
+    const r: SearchResult = {
       chunkId,
       nodeId: chunk.node_id,
       nodeType: chunk.type,
@@ -348,23 +372,34 @@ export async function search(
       updatedAt: chunk.updated_at ?? null,
       headerPath: chunk.header_path,
       content: options.includeContent === false ? "" : chunk.content,
-      score: Number(score.toFixed(6)),
+      score: Number(boostedScore.toFixed(6)),
       lexicalRank: lex ? lexicalOrder.indexOf(chunkId) + 1 : null,
       vectorRank: vec ? vec.rank : null,
       bm25: lex && lex.bm25 !== 0 ? lex.bm25 : null,
       distance: vec ? vec.distance : null,
       literal: literalHits.has(chunkId),
       requirementIds: chunk.req_ids ? chunk.req_ids.split(",").filter(Boolean) : [],
-    });
+    };
+    results.push(r);
+
+    // Deduplicar por contenido normalizado: mantiene solo el mejor score.
+    const key = _normalizeContent(chunk.content);
+    const existing = bestByContent.get(key);
+    if (!existing || r.score > existing.score) {
+      bestByContent.set(key, r);
+    }
   }
 
+  // --- 6. Ordenación de los resultados deduplicados ------------------------
+  const deduped = Array.from(bestByContent.values());
+
   if (sortMode === "recent") {
-    results.sort((a, b) => {
+    deduped.sort((a, b) => {
       const cmp = (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "");
       return cmp !== 0 ? cmp : b.score - a.score;
     });
   } else {
-    results.sort((a, b) => b.score - a.score);
+    deduped.sort((a, b) => b.score - a.score);
   }
-  return results.slice(0, limit);
+  return deduped.slice(0, limit);
 }

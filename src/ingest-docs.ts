@@ -25,6 +25,7 @@ import {
 } from "./db.ts";
 import { type EmbeddingProvider, describeProvider } from "./embedder.ts";
 import { inferStatus, parseMarkdown, parseStatusTables } from "./markdown.ts";
+import { averageConfidence, extractConfidences } from "./taste-confidence.ts";
 import { isMarkdown, repoRelative, walkFiles } from "./util.ts";
 
 /** Resultado de una pasada de indexación. */
@@ -248,6 +249,23 @@ export async function ingestDocuments(
     const meta = file.parsed.meta;
     const status = inferStatus(meta, file.raw);
 
+    // Extraer confianza desde reglas estructurales si es un nodo taste.
+    const tasteConfidences = file.nodeType === "taste" ? extractConfidences(file.raw) : [];
+    const tasteAverage = averageConfidence(tasteConfidences);
+
+    const nodeMeta: Record<string, unknown> = {
+      docId: meta.id ?? null,
+      date: meta.date ?? null,
+      priority: meta.priority ?? null,
+      author: meta.author ?? null,
+      version: meta.version ?? null,
+      extra: Object.keys(meta.extra).length > 0 ? meta.extra : undefined,
+      contentHash: hashOf(file.raw),
+    };
+    if (file.nodeType === "taste" && tasteAverage !== null) {
+      nodeMeta.confidence = tasteAverage;
+    }
+
     upsertNode(db, {
       id: docNodeId,
       type: file.nodeType,
@@ -255,15 +273,7 @@ export async function ingestDocuments(
       name: file.relPath.split("/").pop() ?? file.relPath,
       status,
       title: file.parsed.title || meta.id || file.relPath,
-      meta: {
-        docId: meta.id ?? null,
-        date: meta.date ?? null,
-        priority: meta.priority ?? null,
-        author: meta.author ?? null,
-        version: meta.version ?? null,
-        extra: Object.keys(meta.extra).length > 0 ? meta.extra : undefined,
-        contentHash: hashOf(file.raw),
-      },
+      meta: nodeMeta,
       updatedAt: new Date().toISOString(),
     });
 
